@@ -130,6 +130,32 @@ export interface SimReplaceRule {
   enabled: boolean;
 }
 
+/** ATC / 工具選択の解釈方式 */
+export type ToolChangeMode = "auto" | "standard_fanuc" | "atc_spindle";
+
+/** NCコメント内の工具名から外径・形状を自動抽出するルール */
+export interface ToolCommentRule {
+  id: string;
+  /** プレフィックスまたは一致キーワード (例: "ST", "TP", "R", "C-SAW") */
+  prefix: string;
+  /** prefix_number: プレフィックス直後の数値を取得 / fixed_diameter: 一致で固定径を適用 */
+  mode: "prefix_number" | "fixed_diameter";
+  /** prefix_number 時の倍率（直径=1, 半径R=2） */
+  multiplier: number;
+  /** fixed_diameter 時の固定直径 (mm) */
+  fixedDiameter: number;
+  shape: ToolShape;
+  enabled: boolean;
+}
+
+export const DEFAULT_TOOL_COMMENT_RULES: ToolCommentRule[] = [
+  { id: "rule-st", prefix: "ST", mode: "prefix_number", multiplier: 1, fixedDiameter: 0, shape: "endmill", enabled: true },
+  { id: "rule-tp", prefix: "TP", mode: "prefix_number", multiplier: 1, fixedDiameter: 0, shape: "chamfer", enabled: true },
+  { id: "rule-r", prefix: "R", mode: "prefix_number", multiplier: 2, fixedDiameter: 0, shape: "ball", enabled: true },
+  { id: "rule-em", prefix: "EM", mode: "prefix_number", multiplier: 1, fixedDiameter: 0, shape: "endmill", enabled: true },
+  { id: "rule-dr", prefix: "DR", mode: "prefix_number", multiplier: 1, fixedDiameter: 0, shape: "drill", enabled: true },
+];
+
 export interface MachineConfig {
   profileName: string;
   rapidRateX: number;
@@ -152,6 +178,10 @@ export interface MachineConfig {
   subprogramDirs: string[];
   /** シミュレーション専用 特殊Gコード置換ルール */
   simReplaceRules: SimReplaceRule[];
+  /** ATC / 工具選択の解釈方式 */
+  toolChangeMode: ToolChangeMode;
+  /** コメント工具名からの外径・形状自動抽出ルール */
+  toolCommentRules: ToolCommentRule[];
 }
 
 export interface ParseResult {
@@ -285,6 +315,8 @@ export const DEFAULT_MACHINE_CONFIG: MachineConfig = {
   cornerArcRollAround: true,
   subprogramDirs: [],
   simReplaceRules: [],
+  toolChangeMode: "auto",
+  toolCommentRules: DEFAULT_TOOL_COMMENT_RULES.map((r) => ({ ...r })),
 };
 
 export const DEFAULT_STOCK_CONFIG: StockConfig = {

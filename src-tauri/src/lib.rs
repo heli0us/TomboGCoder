@@ -667,4 +667,141 @@ G90 G01 X210. Y0. F300.
         assert!((last.end.x - 260.0).abs() < 1e-6, "X={}", last.end.x);
         assert!((last.end.y - 20.0).abs() < 1e-6, "Y={}", last.end.y);
     }
+
+    #[test]
+    fn test_spindle_comment_tool_auto_extract_st_tp_r() {
+        let nc = r#"
+G90G00G17G40G54G64M05
+G00Z-20.T21
+M06T102
+G90X-14.0Y264.4
+T01(ST28)
+M03S11000
+G04X1.
+G90G01G43H13Z20.F5000
+Z5.F3000
+Z5.0
+G1Z-26.0F2000.
+X214.0F1000.
+G0Z5.0
+G90G00G49Z0.
+M05
+G91G28X0.Y0.Z0.
+G00Z-20.T21
+M06T105
+G54G90X41.0Y200.0
+T01(ST8-60L)
+M03S11000
+G04X1.
+G01Z-10.0F1000.
+X100.0F800.
+M05
+G00Z-20.T21
+M06T106
+T01(R6-80L)
+M03S11000
+G01X50.0F600.
+M05
+M06T107
+T01(TP10-40L)
+M03S11000
+G01X10.0F500.
+M05
+M30
+"#;
+        let cfg = MachineConfig::default();
+        let res = simulator::simulate_nc(nc, &cfg, None);
+
+        // 退避用 T21 や主軸選択 T01 は検出工具リストに含まれず、ATC工具(102,105,106,107)のみ検出されること
+        assert_eq!(res.detected_tools, vec![102, 105, 106, 107]);
+        assert!(!res.extracted_tools.contains_key(&1));
+        assert!(!res.extracted_tools.contains_key(&21));
+
+        // extracted_tools に M06T102/T105/T106/T107 それぞれが正確に紐付くこと
+        assert!((res.extracted_tools[&102].diameter - 28.0).abs() < 1e-6);
+        assert_eq!(res.extracted_tools[&102].shape, "endmill");
+        assert!((res.extracted_tools[&105].diameter - 8.0).abs() < 1e-6);
+        assert_eq!(res.extracted_tools[&105].shape, "endmill");
+        assert!((res.extracted_tools[&106].diameter - 12.0).abs() < 1e-6);
+        assert_eq!(res.extracted_tools[&106].shape, "ball");
+        assert!((res.extracted_tools[&107].diameter - 10.0).abs() < 1e-6);
+        assert_eq!(res.extracted_tools[&107].shape, "chamfer");
+
+        // 各切削セグメントの modal_state に動的に工具径・形状・名前が反映されること
+        let cut_st28 = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("X214.0"))
+            .unwrap();
+        assert_eq!(cut_st28.tool_number, 102);
+        assert!((cut_st28.modal_state.tool_diameter - 28.0).abs() < 1e-6);
+        assert_eq!(cut_st28.modal_state.tool_name, "ST28");
+
+        let cut_st8 = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("X100.0"))
+            .unwrap();
+        assert_eq!(cut_st8.tool_number, 105);
+        assert!((cut_st8.modal_state.tool_diameter - 8.0).abs() < 1e-6);
+        assert_eq!(cut_st8.modal_state.tool_name, "ST8-60L");
+
+        let cut_r = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("X50.0"))
+            .unwrap();
+        assert_eq!(cut_r.tool_number, 106);
+        assert!((cut_r.modal_state.tool_diameter - 12.0).abs() < 1e-6);
+        assert_eq!(cut_r.modal_state.tool_shape, "ball");
+
+        let cut_tp = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("X10.0"))
+            .unwrap();
+        assert_eq!(cut_tp.tool_number, 107);
+        assert!((cut_tp.modal_state.tool_diameter - 10.0).abs() < 1e-6);
+        assert_eq!(cut_tp.modal_state.tool_shape, "chamfer");
+    }
+
+    #[test]
+    fn test_custom_fixed_diameter_rule_and_mode_switch() {
+        let nc = r#"
+G90 G00 G54 X0. Y0. Z20.
+M06 T102
+T01(ST28)
+M03 S11000
+G01 X50. F1000.
+M05
+T02(C-SAW)
+M03 S2000
+G01 X100. F800.
+M05
+M30
+"#;
+        let mut cfg = MachineConfig::default();
+        cfg.tool_change_mode = models::ToolChangeMode::AtcSpindle;
+        cfg.tool_comment_rules.push(models::ToolCommentRule {
+            id: "rule-csaw".to_string(),
+            prefix: "C-SAW".to_string(),
+            mode: "fixed_diameter".to_string(),
+            multiplier: 1.0,
+            fixed_diameter: 3.2,
+            shape: "endmill".to_string(),
+            enabled: true,
+        });
+
+        let res = simulator::simulate_nc(nc, &cfg, None);
+        // ATC工具 T102 と 固定2軸 T02(C-SAW) が検出され、1軸選択T01は混ざらないこと
+        assert_eq!(res.detected_tools, vec![2, 102]);
+        let cut_saw = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("X100."))
+            .unwrap();
+        assert_eq!(cut_saw.tool_number, 2);
+        assert!((cut_saw.modal_state.tool_diameter - 3.2).abs() < 1e-6);
+        assert_eq!(cut_saw.modal_state.tool_name, "C-SAW");
+    }
 }

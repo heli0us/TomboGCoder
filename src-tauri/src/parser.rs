@@ -1,4 +1,4 @@
-use crate::models::Point3;
+use crate::models::{Point3, ToolChangeMode, ToolCommentRule};
 use std::collections::HashMap;
 
 /// 1つのGコードワード (例: G01, X100.5)
@@ -25,6 +25,8 @@ pub struct NcBlock {
 pub struct ExtractedHints {
     /// T番号 -> 工具直径 (mm)
     pub tool_diameters: HashMap<u32, f64>,
+    /// T番号 -> ルール由来の工具形状 (endmill/ball/drill/chamfer/tap)
+    pub tool_shapes: HashMap<u32, String>,
     /// D番号 -> 工具直径 (mm)（※ OFFSET=半径 は ×2 して直径として保持）
     pub d_diameters: HashMap<u32, f64>,
     /// T番号 -> コメント説明
@@ -146,16 +148,20 @@ pub fn parse_single_line(line_number: usize, raw: &str, optional_block_skip: boo
     block
 }
 
-/// コメント文から工具径（mm）のヒントを抽出する
-pub fn extract_diameter_from_comment(comment: &str) -> Option<f64> {
+/// コメント文から標準表記およびマシン設定のカスタムルールに従って (工具直径mm, 任意形状) を抽出する
+pub fn extract_tool_spec_from_comment(
+    comment: &str,
+    rules: &[ToolCommentRule],
+) -> Option<(f64, Option<String>)> {
     let upper = comment.to_ascii_uppercase();
 
+    // 1. 汎用NCコメント標準表記 (DIA=, Φ, Ø 等)
     for key in ["DIAMETER=", "DIAMETER ", "DIA=", "DIA ", "Φ", "Ø"] {
         if let Some(pos) = upper.find(key) {
             let tail = &upper[pos + key.len()..];
             if let Some(v) = parse_leading_number(tail.trim_start_matches([':', '=', ' '])) {
                 if v > 0.0 && v < 500.0 {
-                    return Some(v);
+                    return Some((v, None));
                 }
             }
         }
@@ -172,7 +178,7 @@ pub fn extract_diameter_from_comment(comment: &str) -> Option<f64> {
             if !upper.contains("OFFSET") {
                 if let Some(v) = parse_leading_number(rest) {
                     if v > 0.0 && v < 500.0 {
-                        return Some(v);
+                        return Some((v, None));
                     }
                 }
             }
@@ -180,20 +186,103 @@ pub fn extract_diameter_from_comment(comment: &str) -> Option<f64> {
             if rest.contains('.') || rest.ends_with("MM") {
                 if let Some(v) = parse_leading_number(rest) {
                     if v > 0.0 && v < 500.0 {
-                        return Some(v);
+                        return Some((v, None));
                     }
                 }
             }
         } else if let Some(rest) = tok.strip_prefix("R=") {
             if let Some(v) = parse_leading_number(rest) {
                 if v > 0.0 && v < 250.0 {
-                    return Some(v * 2.0);
+                    return Some((v * 2.0, None));
+                }
+            }
+        }
+    }
+
+    // 2. マシン設定のコメント工具名ルールを定義順に評価（環境固有ロジックをハードコードしない）
+    for rule in rules {
+        if !rule.enabled {
+            continue;
+        }
+        let pfx = rule.prefix.trim().to_ascii_uppercase();
+        if pfx.is_empty() {
+            continue;
+        }
+        let shape_opt = if rule.shape.is_empty() {
+            None
+        } else {
+            Some(rule.shape.clone())
+        };
+
+        if rule.mode == "fixed_diameter" {
+            if rule.fixed_diameter > 0.0 && rule.fixed_diameter < 500.0 {
+                let matched = tokens.iter().any(|tok| {
+                    let t = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ':'));
+                    t == pfx
+                }) || upper.trim() == pfx;
+                if matched {
+                    return Some((rule.fixed_diameter, shape_opt));
+                }
+            }
+        } else {
+            // prefix_number: プレフィックス直後の数値 × multiplier
+            let mult = if rule.multiplier > 0.0 && rule.multiplier.is_finite() {
+                rule.multiplier
+            } else {
+                1.0
+            };
+            for tok in &tokens {
+                let t = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ':' | '-'));
+                if let Some(rest) = t.strip_prefix(pfx.as_str()) {
+                    if let Some(val) = parse_strict_tool_number(rest) {
+                        let dia = val * mult;
+                        if dia > 0.0 && dia < 500.0 {
+                            return Some((dia, shape_opt));
+                        }
+                    }
                 }
             }
         }
     }
 
     None
+}
+
+/// 先頭の区切り記号（'-'や'='）を許容しつつ、先頭の数値（外径・半径）を抽出
+/// 後ろに刃長表記 `-60L` / `L60` / `MM` 等が続く工具名（例: `ST8-60L`, `R6-80L`, `TP10-40L`）にも対応
+fn parse_strict_tool_number(s: &str) -> Option<f64> {
+    let cleaned = s.trim_start_matches(['-', '=']);
+    if cleaned.is_empty() || !cleaned.as_bytes()[0].is_ascii_digit() {
+        return None;
+    }
+    let mut num_end = 0usize;
+    let mut dot_seen = false;
+    for (idx, ch) in cleaned.char_indices() {
+        if ch.is_ascii_digit() {
+            num_end = idx + ch.len_utf8();
+        } else if ch == '.' && !dot_seen {
+            dot_seen = true;
+            num_end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if num_end == 0 {
+        return None;
+    }
+    let rest = &cleaned[num_end..];
+    // 数値の直後が空・MM・ハイフン・L(長さ)・X(×寸法)・記号であれば工具径として採用（英単語途中の誤爆を防止）
+    let rest_ok = rest.is_empty()
+        || rest == "MM"
+        || rest.starts_with('-')
+        || rest.starts_with('L')
+        || rest.starts_with('X')
+        || rest.starts_with('(')
+        || rest.starts_with('/');
+    if !rest_ok {
+        return None;
+    }
+    cleaned[..num_end].parse::<f64>().ok()
 }
 
 fn parse_leading_number(s: &str) -> Option<f64> {
@@ -224,14 +313,42 @@ fn parse_leading_number(s: &str) -> Option<f64> {
 /// - `(INIT=X0.Y0.Z50.)`
 /// - `(T=1 DIA=10. NAME=EMS)`
 /// - `(D=1 OFFSET=2.7)` (半径オフセット -> 直径 5.4mm)
-pub fn collect_comment_hints(blocks: &[NcBlock]) -> ExtractedHints {
+pub fn collect_comment_hints(
+    blocks: &[NcBlock],
+    mode: ToolChangeMode,
+    rules: &[ToolCommentRule],
+) -> ExtractedHints {
     let mut hints = ExtractedHints::default();
     let mut current_tool: Option<u32> = None;
+    let use_atc_spindle = matches!(mode, ToolChangeMode::Auto | ToolChangeMode::AtcSpindle);
+    // M06T1XX でATC装着されてから M05 で終了するまで、主軸T01等のコメントをそのATC工具番号へ紐付ける
+    let mut active_atc_tool: Option<u32> = None;
 
     for block in blocks {
+        let mut block_has_m06 = false;
+        let mut block_has_m05 = false;
+        let mut block_t_num: Option<u32> = None;
         for w in &block.words {
+            if w.letter == 'M' {
+                let m = w.value.round() as u32;
+                if m == 6 {
+                    block_has_m06 = true;
+                } else if m == 5 {
+                    block_has_m05 = true;
+                }
+            }
             if w.letter == 'T' {
-                current_tool = Some(w.value.round().max(0.0) as u32);
+                let tn = w.value.round().max(0.0) as u32;
+                block_t_num = Some(tn);
+                current_tool = Some(tn);
+            }
+        }
+        if use_atc_spindle {
+            if block_has_m05 {
+                active_atc_tool = None;
+            }
+            if block_has_m06 {
+                active_atc_tool = block_t_num.or(current_tool);
             }
         }
 
@@ -285,13 +402,13 @@ pub fn collect_comment_hints(blocks: &[NcBlock]) -> ExtractedHints {
                 }
             }
 
-            // 3. (T=1 DIA=10. NAME=EMS) や (T01 DIA=10.0 FLAT ENDMILL)
-            let mut comment_tool = current_tool;
+            // 3. (T=1 DIA=10. NAME=EMS) や T01(ST28) / T01(ST8-60L)
+            let mut explicit_comment_tool: Option<u32> = None;
             if let Some(t_pos) = upper.find("T=") {
                 if let Some(tn_f) = parse_leading_number(upper[t_pos + 2..].trim_start()) {
                     let tn = tn_f.round().max(0.0) as u32;
                     if tn > 0 {
-                        comment_tool = Some(tn);
+                        explicit_comment_tool = Some(tn);
                     }
                 }
             } else {
@@ -299,7 +416,7 @@ pub fn collect_comment_hints(blocks: &[NcBlock]) -> ExtractedHints {
                     if let Some(rest) = tok.strip_prefix('T') {
                         if let Ok(tn) = rest.trim_end_matches([',', ':']).parse::<u32>() {
                             if tn > 0 {
-                                comment_tool = Some(tn);
+                                explicit_comment_tool = Some(tn);
                                 break;
                             }
                         }
@@ -307,11 +424,23 @@ pub fn collect_comment_hints(blocks: &[NcBlock]) -> ExtractedHints {
                 }
             }
 
-            if let Some(t) = comment_tool {
+            // ATC+主軸モード時は M06〜M05 区間のコメントを主軸番号ではなく ATC 工具番号へ紐付ける
+            let target_tool = if use_atc_spindle {
+                explicit_comment_tool
+                    .or(active_atc_tool)
+                    .or(current_tool)
+            } else {
+                explicit_comment_tool.or(current_tool)
+            };
+
+            if let Some(t) = target_tool {
                 if t > 0 {
                     hints.tool_comments.entry(t).or_insert_with(|| c.clone());
-                    if let Some(dia) = extract_diameter_from_comment(c) {
+                    if let Some((dia, shape_opt)) = extract_tool_spec_from_comment(c, rules) {
                         hints.tool_diameters.entry(t).or_insert(dia);
+                        if let Some(shape) = shape_opt {
+                            hints.tool_shapes.entry(t).or_insert(shape);
+                        }
                     }
                 }
             }

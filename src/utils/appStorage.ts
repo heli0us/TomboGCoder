@@ -9,6 +9,7 @@ import {
   DEFAULT_MACHINE_CONFIG,
   DEFAULT_NC_SNIPPETS,
   DEFAULT_REPLACE_BATCHES,
+  DEFAULT_TOOL_COMMENT_RULES,
   type DisplayOptions,
   type MachineConfig,
   type MachineProfile,
@@ -128,6 +129,15 @@ export function cloneMachineConfig(cfg: MachineConfig): MachineConfig {
     simReplaceRules: Array.isArray(cfg.simReplaceRules)
       ? cfg.simReplaceRules.map((r) => ({ ...r }))
       : [],
+    toolChangeMode:
+      cfg.toolChangeMode === "standard_fanuc" ||
+      cfg.toolChangeMode === "atc_spindle" ||
+      cfg.toolChangeMode === "auto"
+        ? cfg.toolChangeMode
+        : "auto",
+    toolCommentRules: Array.isArray(cfg.toolCommentRules)
+      ? cfg.toolCommentRules.map((r) => ({ ...r }))
+      : DEFAULT_TOOL_COMMENT_RULES.map((r) => ({ ...r })),
   };
 }
 

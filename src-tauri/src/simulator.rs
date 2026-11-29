@@ -3,9 +3,10 @@ use crate::geometry::{resolve_arc, tessellate_arc, EPS};
 use crate::macro_engine::expand_program;
 use crate::models::{
     BoundingBox, CutterCompMode, CycleTimeSummary, Diagnostic, DiagnosticSeverity, MachineConfig,
-    ModalSnapshot, MotionType, ParseResult, PathSegment, Plane, Point3, ToolSpec, ToolSummary,
+    ModalSnapshot, MotionType, ParseResult, PathSegment, Plane, Point3, ToolChangeMode, ToolSpec,
+    ToolSummary,
 };
-use crate::parser::{collect_comment_hints, NcBlock};
+use crate::parser::{collect_comment_hints, extract_tool_spec_from_comment, NcBlock};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +65,10 @@ struct SimState {
     tool_number: u32,
     staged_tool: Option<u32>,
     has_m06_in_program: bool,
+    /// M06 でATC工具を主軸装着してから M05 で終了するまでの区間フラグ
+    atc_spindle_active: bool,
+    /// T01(ST28) のような行コメントから動的にセットされた現在工具仕様
+    inline_tool_override: Option<ToolSpec>,
     feed_rate: f64,
     spindle_speed: f64,
     program_number: String,
@@ -102,6 +107,8 @@ impl SimState {
             tool_number: 0,
             staged_tool: None,
             has_m06_in_program: has_m06,
+            atc_spindle_active: false,
+            inline_tool_override: None,
             feed_rate: 0.0,
             spindle_speed: 0.0,
             program_number: "MAIN".to_string(),
@@ -133,7 +140,10 @@ impl SimState {
         }
         .to_string();
 
-        let t_spec = effective_tools.get(&self.tool_number);
+        let t_spec = self
+            .inline_tool_override
+            .as_ref()
+            .or_else(|| effective_tools.get(&self.tool_number));
         let tool_diameter = t_spec
             .map(|s| s.diameter)
             .filter(|&d| d > 0.0)
@@ -172,7 +182,7 @@ impl SimState {
     }
 }
 
-/// コメント文字列から工具形状を推測する
+/// コメント文字列から汎用キーワードで工具形状を推測する（ルール未指定時のフォールバック）
 fn guess_tool_shape(comment: &str) -> String {
     let u = comment.to_ascii_uppercase();
     if u.contains("BALL") || u.contains("BEM") || u.contains("Rボール") || u.contains("ボール") {
@@ -182,6 +192,7 @@ fn guess_tool_shape(comment: &str) -> String {
     } else if u.contains("CDA")
         || u.contains("CENTER")
         || u.contains("CHAMFER")
+        || u.contains("TAPER")
         || u.contains("面取")
         || u.contains("センター")
     {
@@ -210,7 +221,11 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
     let blocks = expanded.blocks;
     let expanded_block_count = blocks.len();
 
-    let hints = collect_comment_hints(&blocks);
+    let hints = collect_comment_hints(
+        &blocks,
+        config.tool_change_mode,
+        &config.tool_comment_rules,
+    );
     let has_m06 = blocks
         .iter()
         .any(|b| b.words.iter().any(|w| w.letter == 'M' && w.value.round() as u32 == 6));
@@ -219,11 +234,16 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
     let mut extracted_tools: HashMap<u32, ToolSpec> = HashMap::new();
     for (&t_num, &dia) in &hints.tool_diameters {
         let comment = hints.tool_comments.get(&t_num).cloned().unwrap_or_default();
+        let shape = hints
+            .tool_shapes
+            .get(&t_num)
+            .cloned()
+            .unwrap_or_else(|| guess_tool_shape(&comment));
         extracted_tools.insert(
             t_num,
             ToolSpec {
                 diameter: dia,
-                shape: guess_tool_shape(&comment),
+                shape,
                 name: comment,
             },
         );
@@ -369,14 +389,21 @@ fn execute_block(
             'S' => state.spindle_speed = w.value.max(0.0),
             'T' => {
                 let tn = w.value.round().max(0.0) as u32;
-                if tn > 0 {
-                    detected_tools.insert(tn);
-                }
+                let use_atc_spindle = matches!(
+                    config.tool_change_mode,
+                    ToolChangeMode::Auto | ToolChangeMode::AtcSpindle
+                );
                 if state.has_m06_in_program {
-                    // FANUC ATC プリセレクト: M06 で主軸へ装着する
+                    if !use_atc_spindle && tn > 0 {
+                        // 標準FANUCモードではプリセレクトT番号も検出リストへ登録
+                        detected_tools.insert(tn);
+                    }
                     state.staged_tool = Some(tn);
                 } else {
                     state.tool_number = tn;
+                    if tn > 0 {
+                        detected_tools.insert(tn);
+                    }
                 }
             }
             'D' => {
@@ -521,11 +548,61 @@ fn execute_block(
 
     let scale = state.unit_scale();
 
+    let use_atc_spindle = matches!(
+        config.tool_change_mode,
+        ToolChangeMode::Auto | ToolChangeMode::AtcSpindle
+    );
+
+    // M05（主軸停止）で現在のATC工具加工区間を終了（ATC+主軸モード / 自動モード時）
+    if use_atc_spindle && m_codes.contains(&5) {
+        state.atc_spindle_active = false;
+        state.inline_tool_override = None;
+    }
+
+    // M05 後に M06 を伴わず別軸（例: T02(C-SAW) → M03S2000）が回転開始した場合はそのT番号を現在工具として有効化
+    if use_atc_spindle && (m_codes.contains(&3) || m_codes.contains(&4)) && !state.atc_spindle_active
+    {
+        if let Some(staged) = state.staged_tool.take() {
+            if staged > 0 {
+                state.tool_number = staged;
+                detected_tools.insert(staged);
+            }
+        }
+    }
+
+    // Tワードとコメントが同行にある場合、マシン設定のコメント抽出ルールに従って工具径・形状を動的反映
+    let has_t_word = block.words.iter().any(|w| w.letter == 'T');
+    if config.auto_extract_diameter && has_t_word {
+        let mut matched_spec: Option<ToolSpec> = None;
+        for c in &block.comments {
+            if let Some((dia, shape_opt)) =
+                extract_tool_spec_from_comment(c, &config.tool_comment_rules)
+            {
+                matched_spec = Some(ToolSpec {
+                    diameter: dia,
+                    shape: shape_opt.unwrap_or_else(|| guess_tool_shape(c)),
+                    name: c.clone(),
+                });
+                break;
+            }
+        }
+        if matched_spec.is_some() {
+            state.inline_tool_override = matched_spec;
+        } else if !m_codes.contains(&6) && (!use_atc_spindle || !state.atc_spindle_active) {
+            state.inline_tool_override = None;
+        }
+    }
+
     // 2. 工具交換 (M06) イベント記録（プリセレクト工具を主軸へ装着）
     if m_codes.contains(&6) {
         if let Some(staged) = state.staged_tool.take() {
             state.tool_number = staged;
         }
+        if use_atc_spindle {
+            state.atc_spindle_active = true;
+        }
+        // 新しい工具へ交換されたため前の動的オーバーライドをクリア
+        state.inline_tool_override = None;
         if state.tool_number > 0 {
             detected_tools.insert(state.tool_number);
         }

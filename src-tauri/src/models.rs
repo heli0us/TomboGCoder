@@ -216,6 +216,105 @@ fn default_true() -> bool {
     true
 }
 
+fn default_one() -> f64 {
+    1.0
+}
+
+fn default_endmill_shape() -> String {
+    "endmill".to_string()
+}
+
+/// ATC / 工具選択の解釈方式
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolChangeMode {
+    /// 自動判別（標準FANUC・ATC＋主軸選択ルータ両対応）
+    #[default]
+    Auto,
+    /// 標準 FANUC（Txx→M06 プリセレクト方式）
+    StandardFanuc,
+    /// ATC＋主軸選択（M06T1XX で装着 → T01(工具名) で加工開始 → M05 で終了）
+    AtcSpindle,
+}
+
+/// NCコメント内の工具名から外径・形状を自動抽出するルール
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCommentRule {
+    #[serde(default)]
+    pub id: String,
+    /// プレフィックスまたは一致キーワード（例: "ST", "TP", "R", "C-SAW"）
+    pub prefix: String,
+    /// "prefix_number": プレフィックス直後の数値を取得 / "fixed_diameter": キーワード一致で固定径
+    #[serde(default = "default_rule_mode")]
+    pub mode: String,
+    /// prefix_number 時の倍率（直径=1.0, 半径R=2.0）
+    #[serde(default = "default_one")]
+    pub multiplier: f64,
+    /// fixed_diameter 時の固定直径 (mm)
+    #[serde(default)]
+    pub fixed_diameter: f64,
+    /// 割り当てる工具形状: "endmill" | "ball" | "drill" | "chamfer" | "tap"
+    #[serde(default = "default_endmill_shape")]
+    pub shape: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_rule_mode() -> String {
+    "prefix_number".to_string()
+}
+
+pub fn default_tool_comment_rules() -> Vec<ToolCommentRule> {
+    vec![
+        ToolCommentRule {
+            id: "rule-st".to_string(),
+            prefix: "ST".to_string(),
+            mode: "prefix_number".to_string(),
+            multiplier: 1.0,
+            fixed_diameter: 0.0,
+            shape: "endmill".to_string(),
+            enabled: true,
+        },
+        ToolCommentRule {
+            id: "rule-tp".to_string(),
+            prefix: "TP".to_string(),
+            mode: "prefix_number".to_string(),
+            multiplier: 1.0,
+            fixed_diameter: 0.0,
+            shape: "chamfer".to_string(),
+            enabled: true,
+        },
+        ToolCommentRule {
+            id: "rule-r".to_string(),
+            prefix: "R".to_string(),
+            mode: "prefix_number".to_string(),
+            multiplier: 2.0,
+            fixed_diameter: 0.0,
+            shape: "ball".to_string(),
+            enabled: true,
+        },
+        ToolCommentRule {
+            id: "rule-em".to_string(),
+            prefix: "EM".to_string(),
+            mode: "prefix_number".to_string(),
+            multiplier: 1.0,
+            fixed_diameter: 0.0,
+            shape: "endmill".to_string(),
+            enabled: true,
+        },
+        ToolCommentRule {
+            id: "rule-dr".to_string(),
+            prefix: "DR".to_string(),
+            mode: "prefix_number".to_string(),
+            multiplier: 1.0,
+            fixed_diameter: 0.0,
+            shape: "drill".to_string(),
+            enabled: true,
+        },
+    ]
+}
+
 /// 機械パラメータおよび補正テーブル設定
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -254,6 +353,12 @@ pub struct MachineConfig {
     /// シミュレーション専用 特殊Gコード置換ルール（外部サブプログラム展開時にも適用）
     #[serde(default)]
     pub sim_replace_rules: Vec<SimReplaceRule>,
+    /// ATC / 工具選択の解釈方式
+    #[serde(default)]
+    pub tool_change_mode: ToolChangeMode,
+    /// コメント内の工具名から外径・形状を自動抽出するルール一覧
+    #[serde(default = "default_tool_comment_rules")]
+    pub tool_comment_rules: Vec<ToolCommentRule>,
 }
 
 impl Default for MachineConfig {
@@ -333,6 +438,8 @@ impl Default for MachineConfig {
             corner_arc_roll_around: true,
             subprogram_dirs: Vec::new(),
             sim_replace_rules: Vec::new(),
+            tool_change_mode: ToolChangeMode::Auto,
+            tool_comment_rules: default_tool_comment_rules(),
         }
     }
 }

@@ -225,6 +225,20 @@ export function App() {
     }
   }, [autoBreak]);
 
+  // デスクトップアプリ全体でブラウザ標準の右クリックメニュー（再読み込み・検証等）を抑止
+  // （<input>/<textarea> のテキスト編集と、NCエディタ内の専用カスタムメニューは維持）
+  useEffect(() => {
+    const onGlobalContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onGlobalContextMenu);
+    return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
+  }, []);
+
   // VS Code レイアウト（全ペイン開閉・サイズ・タブをローカル永続記憶）
   const initialLayoutRef = useRef<SavedUiLayout | null>(null);
   if (initialLayoutRef.current === null) {

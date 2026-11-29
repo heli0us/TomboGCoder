@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { EditorState, RangeSet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
@@ -496,12 +496,240 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
     view.dispatch({ effects: setBreakpointsEffect.of(breakpoints) });
   }, [breakpoints]);
 
+  // プロ向けカスタム右クリックメニュー（ブラウザの「検証・再読み込み」を完全抑止）
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    lineNumber: number;
+    hasSelection: boolean;
+    hasBreakpoint: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", close, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", close);
+    };
+  }, [ctxMenu]);
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    // CodeMirror 内の検索入力ボックス（input）だけは通常の入力メニューを許可
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+
+    const view = viewRef.current;
+    if (!view) return;
+    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head;
+    const lineNumber = view.state.doc.lineAt(pos).number;
+    const sel = view.state.selection.main;
+    const hasSelection = sel.from !== sel.to;
+    const menuW = 224;
+    const menuH = 268;
+    const x = Math.min(e.clientX, Math.max(8, window.innerWidth - menuW - 8));
+    const y = Math.min(e.clientY, Math.max(8, window.innerHeight - menuH - 8));
+
+    setCtxMenu({
+      x,
+      y,
+      lineNumber,
+      hasSelection,
+      hasBreakpoint: breakpoints.includes(lineNumber),
+    });
+  };
+
+  const runCopySelection = async () => {
+    const view = viewRef.current;
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    if (from === to) return;
+    const text = view.state.sliceDoc(from, to);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      document.execCommand("copy");
+    }
+  };
+
+  const runCutSelection = async () => {
+    const view = viewRef.current;
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    if (from === to) return;
+    await runCopySelection();
+    view.dispatch({
+      changes: { from, to, insert: "" },
+      selection: { anchor: from },
+    });
+    view.focus();
+  };
+
+  const runPasteAtSelection = async () => {
+    const view = viewRef.current;
+    if (!view) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) return;
+      const { from, to } = view.state.selection.main;
+      view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length },
+      });
+      view.focus();
+    } catch {
+      view.focus();
+      document.execCommand("paste");
+    }
+  };
+
+  const isMacOs = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  const modKey = isMacOs ? "⌘" : "Ctrl+";
+
   return (
     <div
       ref={containerRef}
       style={{ "--nc-editor-font-size": `${fontSize}px` } as React.CSSProperties}
-      className="h-full w-full overflow-hidden"
-    />
+      className="relative h-full w-full overflow-hidden"
+      onContextMenu={handleContextMenu}
+    >
+      {ctxMenu && (
+        <div
+          className="fixed z-50 w-56 bg-[#252526] border border-[#3c3c3c] rounded-md shadow-2xl py-1 text-[11.5px] text-[#d4d4d4] select-none"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <button
+            disabled={!ctxMenu.hasSelection}
+            onClick={() => {
+              setCtxMenu(null);
+              void runCutSelection();
+            }}
+            className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-[#d4d4d4]"
+          >
+            <span>切り取り</span>
+            <span className="text-[10px] font-mono text-[#8e95a2]">{modKey}X</span>
+          </button>
+          <button
+            disabled={!ctxMenu.hasSelection}
+            onClick={() => {
+              setCtxMenu(null);
+              void runCopySelection();
+            }}
+            className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-[#d4d4d4]"
+          >
+            <span>コピー</span>
+            <span className="text-[10px] font-mono text-[#8e95a2]">{modKey}C</span>
+          </button>
+          <button
+            onClick={() => {
+              setCtxMenu(null);
+              void runPasteAtSelection();
+            }}
+            className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white"
+          >
+            <span>貼り付け</span>
+            <span className="text-[10px] font-mono text-[#8e95a2]">{modKey}V</span>
+          </button>
+          <button
+            onClick={() => {
+              setCtxMenu(null);
+              const view = viewRef.current;
+              if (view) {
+                selectAll(view);
+                view.focus();
+              }
+            }}
+            className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white"
+          >
+            <span>すべて選択</span>
+            <span className="text-[10px] font-mono text-[#8e95a2]">{modKey}A</span>
+          </button>
+
+          <div className="my-1 border-t border-[#323233]" />
+
+          <button
+            onClick={() => {
+              setCtxMenu(null);
+              const view = viewRef.current;
+              if (view) {
+                undo(view);
+                view.focus();
+              }
+            }}
+            className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white"
+          >
+            <span>元に戻す</span>
+            <span className="text-[10px] font-mono text-[#8e95a2]">{modKey}Z</span>
+          </button>
+          <button
+            onClick={() => {
+              setCtxMenu(null);
+              const view = viewRef.current;
+              if (view) {
+                redo(view);
+                view.focus();
+              }
+            }}
+            className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white"
+          >
+            <span>やり直し</span>
+            <span className="text-[10px] font-mono text-[#8e95a2]">{modKey}Y</span>
+          </button>
+
+          <div className="my-1 border-t border-[#323233]" />
+
+          <button
+            onClick={() => {
+              setCtxMenu(null);
+              const view = viewRef.current;
+              if (view) {
+                openSearchPanel(view);
+                view.focus();
+              }
+            }}
+            className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white"
+          >
+            <span>検索・置換...</span>
+            <span className="text-[10px] font-mono text-[#8e95a2]">{modKey}F</span>
+          </button>
+          <button
+            onClick={() => {
+              const ln = ctxMenu.lineNumber;
+              setCtxMenu(null);
+              onLineClickRef.current?.(ln);
+            }}
+            className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white"
+          >
+            <span>行 {ctxMenu.lineNumber} を3Dビューで表示</span>
+          </button>
+          <button
+            onClick={() => {
+              const ln = ctxMenu.lineNumber;
+              setCtxMenu(null);
+              onToggleBreakpoint(ln);
+            }}
+            className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white"
+          >
+            <span>
+              行 {ctxMenu.lineNumber} のブレイクポイントを{ctxMenu.hasBreakpoint ? "解除" : "設定"}
+            </span>
+          </button>
+        </div>
+      )}
+    </div>
   );
   },
 );

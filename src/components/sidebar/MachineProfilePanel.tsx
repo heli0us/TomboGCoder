@@ -22,6 +22,7 @@ import {
   getToolColor,
   toolShapeLabel,
 } from "../../types/nc";
+import { ToolCommentRulesSection } from "./ToolCommentRulesSection";
 
 interface MachineProfilePanelProps {
   profiles: MachineProfile[];
@@ -467,6 +468,9 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
                 </button>
               ))}
           </div>
+
+          {/* ATC参照方式 & コメント工具名からの自動抽出ルール */}
+          <ToolCommentRulesSection config={config} onUpdateConfig={onUpdateActiveConfig} />
 
           {/* 定番工具セット流し込み */}
           <select
