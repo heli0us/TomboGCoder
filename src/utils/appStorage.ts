@@ -17,7 +17,13 @@ import {
   type ReplaceBatch,
 } from "../types/nc";
 import { repairReplaceBatches } from "./replaceEngine";
+import {
+  type AppPreferences,
+  DEFAULT_APP_PREFERENCES,
+  type ViewportBgTheme,
+} from "../types/preferences";
 
+export const APP_PREFERENCES_STORAGE_KEY = "tombo_gcoder_app_preferences_v1";
 export const MACHINE_PROFILES_STORAGE_KEY = "tombo_gcoder_machine_profiles_v1";
 export const ACTIVE_MACHINE_ID_STORAGE_KEY = "tombo_gcoder_active_machine_id_v1";
 export const PLAYBACK_SPEED_STORAGE_KEY = "tombo_gcoder_playback_speed_v1";
@@ -96,6 +102,73 @@ export function loadSavedUiLayout(): SavedUiLayout {
     };
   } catch {
     return DEFAULT_UI_LAYOUT;
+  }
+}
+
+const clampNum = (v: unknown, min: number, max: number, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+
+const isViewportBgTheme = (v: unknown): v is ViewportBgTheme =>
+  v === "dark_slate" || v === "deep_navy" || v === "pitch_black" || v === "cad_gray";
+
+export function loadSavedAppPreferences(): AppPreferences {
+  try {
+    const raw = window.localStorage.getItem(APP_PREFERENCES_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_APP_PREFERENCES };
+    const p = JSON.parse(raw) as Partial<AppPreferences>;
+    return {
+      enableCameraInertia:
+        typeof p.enableCameraInertia === "boolean"
+          ? p.enableCameraInertia
+          : DEFAULT_APP_PREFERENCES.enableCameraInertia,
+      cameraDamping: clampNum(p.cameraDamping, 0.03, 0.3, DEFAULT_APP_PREFERENCES.cameraDamping),
+      enableZoomInertia:
+        typeof p.enableZoomInertia === "boolean"
+          ? p.enableZoomInertia
+          : DEFAULT_APP_PREFERENCES.enableZoomInertia,
+      zoomDamping: clampNum(p.zoomDamping, 0.04, 0.3, DEFAULT_APP_PREFERENCES.zoomDamping),
+      zoomSpeed: clampNum(p.zoomSpeed, 0.3, 3.0, DEFAULT_APP_PREFERENCES.zoomSpeed),
+      invertZoom:
+        typeof p.invertZoom === "boolean" ? p.invertZoom : DEFAULT_APP_PREFERENCES.invertZoom,
+      zoomToCursor:
+        typeof p.zoomToCursor === "boolean" ? p.zoomToCursor : DEFAULT_APP_PREFERENCES.zoomToCursor,
+      rotateSpeed: clampNum(p.rotateSpeed, 0.3, 2.5, DEFAULT_APP_PREFERENCES.rotateSpeed),
+      panSpeed: clampNum(p.panSpeed, 0.3, 2.5, DEFAULT_APP_PREFERENCES.panSpeed),
+      defaultNavMode:
+        p.defaultNavMode === "pan" || p.defaultNavMode === "orbit"
+          ? p.defaultNavMode
+          : DEFAULT_APP_PREFERENCES.defaultNavMode,
+      highDpi: typeof p.highDpi === "boolean" ? p.highDpi : DEFAULT_APP_PREFERENCES.highDpi,
+      viewportBg: isViewportBgTheme(p.viewportBg)
+        ? p.viewportBg
+        : DEFAULT_APP_PREFERENCES.viewportBg,
+      smoothSeekBar:
+        typeof p.smoothSeekBar === "boolean"
+          ? p.smoothSeekBar
+          : DEFAULT_APP_PREFERENCES.smoothSeekBar,
+      editorWordWrap:
+        typeof p.editorWordWrap === "boolean"
+          ? p.editorWordWrap
+          : DEFAULT_APP_PREFERENCES.editorWordWrap,
+      editorFollowTrace:
+        typeof p.editorFollowTrace === "boolean"
+          ? p.editorFollowTrace
+          : DEFAULT_APP_PREFERENCES.editorFollowTrace,
+      defaultEncoding:
+        p.defaultEncoding === "UTF-8" || p.defaultEncoding === "Shift-JIS"
+          ? p.defaultEncoding
+          : DEFAULT_APP_PREFERENCES.defaultEncoding,
+      defaultWatchExternal:
+        typeof p.defaultWatchExternal === "boolean"
+          ? p.defaultWatchExternal
+          : DEFAULT_APP_PREFERENCES.defaultWatchExternal,
+      autoCheckUpdate:
+        typeof p.autoCheckUpdate === "boolean"
+          ? p.autoCheckUpdate
+          : DEFAULT_APP_PREFERENCES.autoCheckUpdate,
+    };
+  } catch {
+    return { ...DEFAULT_APP_PREFERENCES };
   }
 }
 

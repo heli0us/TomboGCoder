@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ChevronDown,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
@@ -7,10 +8,20 @@ import {
   FastForward,
   Pause,
   Play,
+  SkipBack,
+  SkipForward,
 } from "lucide-react";
-import { type PathSegment, formatDuration } from "../../types/nc";
+import {
+  type Diagnostic,
+  type PathSegment,
+  formatDuration,
+  getToolColor,
+} from "../../types/nc";
 
 interface TraceBarProps {
+  segments: PathSegment[];
+  breakpoints: number[];
+  diagnostics: Diagnostic[];
   totalSteps: number;
   activeSegmentIndex: number;
   currentSegment: PathSegment | null;
@@ -19,13 +30,44 @@ interface TraceBarProps {
   skipToolChangeTime: boolean;
   breakReason: string | null;
   liveTimeTextRef: React.RefObject<HTMLSpanElement | null>;
+  seekFillRef: React.RefObject<HTMLDivElement | null>;
+  seekKnobTrackRef: React.RefObject<HTMLDivElement | null>;
+  seekScrubRatioRef: React.MutableRefObject<number | null>;
   onSelectSegmentIndex: (idx: number, keepPlaying?: boolean) => void;
   onTogglePlay: () => void;
   onChangePlaybackSpeed: (speed: number) => void;
   onToggleSkipToolChangeTime: () => void;
 }
 
+const SPEED_OPTIONS: ReadonlyArray<{ value: number; label: string; hint?: string }> = [
+  { value: 0.25, label: "0.25x", hint: "スロー" },
+  { value: 0.5, label: "0.5x" },
+  { value: 1, label: "1x", hint: "実機速度" },
+  { value: 2, label: "2x" },
+  { value: 5, label: "5x" },
+  { value: 10, label: "10x" },
+  { value: 30, label: "30x", hint: "高速" },
+  { value: 100, label: "100x", hint: "超高速" },
+];
+
+interface ToolSpan {
+  toolNumber: number;
+  toolName: string;
+  startStep: number; // 1-based
+  endStep: number; // 1-based inclusive
+  color: string;
+}
+
+interface TimelineMarker {
+  step: number;
+  kind: "bp" | "error" | "m00";
+  label: string;
+}
+
 export const TraceBar: React.FC<TraceBarProps> = ({
+  segments,
+  breakpoints,
+  diagnostics,
   totalSteps,
   activeSegmentIndex,
   currentSegment,
@@ -34,125 +76,527 @@ export const TraceBar: React.FC<TraceBarProps> = ({
   skipToolChangeTime,
   breakReason,
   liveTimeTextRef,
+  seekFillRef,
+  seekKnobTrackRef,
+  seekScrubRatioRef,
   onSelectSegmentIndex,
   onTogglePlay,
   onChangePlaybackSpeed,
   onToggleSkipToolChangeTime,
 }) => {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const lastHoverRef = useRef<{ step: number; ratio: number } | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [hoverTrack, setHoverTrack] = useState<{ step: number; ratio: number } | null>(null);
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+
+  if (hoverTrack) {
+    lastHoverRef.current = hoverTrack;
+  }
+
+  useEffect(() => {
+    if (!speedMenuOpen) return;
+    const close = () => setSpeedMenuOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [speedMenuOpen]);
+
+  // 工具ごとのタイムラインカラー帯と、工具切替ジャンプ位置を事前計算
+  const { toolSpans, toolChangeSteps, totalTimeSec } = useMemo(() => {
+    const spans: ToolSpan[] = [];
+    const changes: number[] = [];
+    const n = segments.length;
+    if (n === 0) {
+      return { toolSpans: spans, toolChangeSteps: changes, totalTimeSec: 0 };
+    }
+
+    let curTool = segments[0].toolNumber;
+    let curName = segments[0].modalState.toolName;
+    let spanStart = 1;
+
+    for (let i = 1; i < n; i++) {
+      const seg = segments[i];
+      if (seg.toolNumber !== curTool) {
+        spans.push({
+          toolNumber: curTool,
+          toolName: curName,
+          startStep: spanStart,
+          endStep: i,
+          color: curTool > 0 ? getToolColor(curTool) : "#38bdf8",
+        });
+        curTool = seg.toolNumber;
+        curName = seg.modalState.toolName;
+        spanStart = i + 1;
+        changes.push(spanStart);
+      } else if (!curName && seg.modalState.toolName) {
+        curName = seg.modalState.toolName;
+      }
+    }
+    spans.push({
+      toolNumber: curTool,
+      toolName: curName,
+      startStep: spanStart,
+      endStep: n,
+      color: curTool > 0 ? getToolColor(curTool) : "#38bdf8",
+    });
+
+    return {
+      toolSpans: spans,
+      toolChangeSteps: changes,
+      totalTimeSec: segments[n - 1].cumulativeTimeSec,
+    };
+  }, [segments]);
+
+  // ブレイクポイント・エラー・M00 のタイムラインマーカー
+  const markers = useMemo<TimelineMarker[]>(() => {
+    if (segments.length === 0) return [];
+    const bpSet = new Set(breakpoints);
+    const errSet = new Set(
+      diagnostics.filter((d) => d.severity === "error").map((d) => d.lineNumber),
+    );
+    const out: TimelineMarker[] = [];
+    let lastLine = -1;
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      if (seg.lineNumber === lastLine && !seg.hasM00) continue;
+      if (bpSet.has(seg.lineNumber)) {
+        out.push({ step: i + 1, kind: "bp", label: `BP 行 ${seg.lineNumber}` });
+        lastLine = seg.lineNumber;
+      } else if (errSet.has(seg.lineNumber)) {
+        out.push({ step: i + 1, kind: "error", label: `エラー 行 ${seg.lineNumber}` });
+        lastLine = seg.lineNumber;
+      } else if (seg.hasM00) {
+        out.push({ step: i + 1, kind: "m00", label: `M00 停止 行 ${seg.lineNumber}` });
+        lastLine = seg.lineNumber;
+      }
+      if (out.length >= 80) break;
+    }
+    return out;
+  }, [segments, breakpoints, diagnostics]);
+
+  const ratioFromClientX = (clientX: number): { ratio: number; step: number } => {
+    const el = trackRef.current;
+    if (!el || totalSteps === 0) return { ratio: 0, step: 0 };
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const step = Math.round(ratio * totalSteps);
+    return { ratio, step };
+  };
+
+  const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (totalSteps === 0 || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsScrubbing(true);
+    const { ratio, step } = ratioFromClientX(e.clientX);
+    seekScrubRatioRef.current = ratio;
+    setHoverTrack({ ratio, step });
+    onSelectSegmentIndex(step, false);
+  };
+
+  const handleTrackPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (totalSteps === 0) return;
+    const { ratio, step } = ratioFromClientX(e.clientX);
+    setHoverTrack({ ratio, step });
+    if (isScrubbing) {
+      seekScrubRatioRef.current = ratio;
+      onSelectSegmentIndex(step, false);
+    }
+  };
+
+  const endScrubbing = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isScrubbing) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      seekScrubRatioRef.current = null;
+      setIsScrubbing(false);
+    }
+  };
+
+  const jumpPrevTool = () => {
+    if (totalSteps === 0) return;
+    const cur = activeSegmentIndex === 0 ? totalSteps + 1 : activeSegmentIndex;
+    const prev = [...toolChangeSteps].reverse().find((s) => s < cur);
+    onSelectSegmentIndex(prev ?? 1, false);
+  };
+
+  const jumpNextTool = () => {
+    if (totalSteps === 0) return;
+    const cur = activeSegmentIndex;
+    const next = toolChangeSteps.find((s) => s > cur);
+    onSelectSegmentIndex(next ?? totalSteps, false);
+  };
+
+  const isOverview = activeSegmentIndex === 0;
+  const displayHover = hoverTrack ?? lastHoverRef.current;
+  const hoverSeg =
+    displayHover && displayHover.step > 0
+      ? segments[Math.min(segments.length - 1, displayHover.step - 1)]
+      : null;
+
+  const currentSpeedLabel =
+    SPEED_OPTIONS.find((o) => o.value === playbackSpeed)?.label ?? `${playbackSpeed}x`;
+
   return (
-    <div className="absolute bottom-3 left-3 right-3 z-20 bg-[#1f2126]/95 border border-[#32363f] rounded-lg px-3 py-2 shadow-xl backdrop-blur-md flex flex-col gap-1.5">
+    <div className="absolute bottom-2.5 left-3 right-3 z-20 bg-[#13151b]/90 border border-[#2b303c] rounded-xl px-3 py-1.5 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl flex flex-col gap-1 select-none">
+      {/* ブレイク停止バナー */}
       {breakReason && (
-        <div className="flex items-center gap-1.5 text-[11px] text-[#fca5a5] bg-[#7f1d1d]/40 border border-[#ef4444]/60 rounded px-2 py-0.5">
-          <span className="w-2 h-2 rounded-full bg-[#ef4444] animate-pulse" />
-          <span>ブレイク停止: {breakReason}</span>
+        <div className="flex items-center gap-1.5 text-[10.5px] text-[#fca5a5] bg-[#7f1d1d]/35 border border-[#ef4444]/50 rounded-md px-2 py-0.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#ef4444] animate-pulse shrink-0" />
+          <span className="truncate">ブレイク停止: {breakReason}</span>
         </div>
       )}
 
-      <div className="flex items-center gap-2">
-        {/* ステップ / 再生ボタン */}
-        <div className="flex items-center gap-0.5">
+      {/* 上段：フル幅カスタム・カラータイムライン */}
+      <div className="relative pt-0.5">
+        {/* ホバー時のプレビューツールチップ（フェード＋スライドアニメーション） */}
+        {displayHover && totalSteps > 0 && (
+          <div
+            className={`pointer-events-none absolute bottom-full mb-2 z-30 -translate-x-1/2 bg-[#161820]/96 border border-[#38bdf8]/45 rounded-lg px-2.5 py-1.5 shadow-2xl backdrop-blur-md font-mono text-[10px] whitespace-nowrap max-w-[260px] transition-[opacity,transform] duration-150 ease-out ${
+              hoverTrack ? "opacity-100 translate-y-0 scale-100" : "opacity-0 translate-y-1 scale-95"
+            }`}
+            style={{
+              left: `${Math.max(10, Math.min(90, displayHover.ratio * 100))}%`,
+            }}
+          >
+            {displayHover.step === 0 ? (
+              <div className="text-[#4ade80] font-semibold">0 — 加工終了後 (全景)</div>
+            ) : hoverSeg ? (
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{
+                      backgroundColor:
+                        hoverSeg.toolNumber > 0 ? getToolColor(hoverSeg.toolNumber) : "#38bdf8",
+                    }}
+                  />
+                  <span className="text-[#fbbf24] font-semibold">
+                    T{String(hoverSeg.toolNumber).padStart(2, "0")}
+                    {hoverSeg.modalState.toolName ? ` (${hoverSeg.modalState.toolName})` : ""}
+                  </span>
+                  <span className="text-[#94a3b8]">行 {hoverSeg.lineNumber}</span>
+                  <span className="text-[#38bdf8] ml-auto">
+                    {formatDuration(hoverSeg.cumulativeTimeSec)}
+                  </span>
+                </div>
+                <div className="text-[#cbd5e1] truncate text-[9.5px] opacity-85">
+                  {hoverSeg.rawLine.trim()}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        <div
+          ref={trackRef}
+          onPointerDown={handleTrackPointerDown}
+          onPointerMove={handleTrackPointerMove}
+          onPointerUp={endScrubbing}
+          onPointerCancel={endScrubbing}
+          onPointerLeave={() => {
+            if (!isScrubbing) setHoverTrack(null);
+          }}
+          className={`group relative h-5 flex items-center touch-none ${
+            totalSteps > 0 ? "cursor-pointer" : "opacity-40 cursor-default"
+          }`}
+        >
+          {/* ベースレール + 工具別カラー区間 */}
+          <div className="relative w-full h-[5px] group-hover:h-[7px] transition-[height] duration-150 ease-out rounded-full bg-[#232733] overflow-hidden">
+            {/* 各工具の区間カラー帯（未再生側は落ち着いたトーン） */}
+            {totalSteps > 0 &&
+              toolSpans.map((sp) => {
+                const leftPct = ((sp.startStep - 1) / totalSteps) * 100;
+                const widthPct = ((sp.endStep - sp.startStep + 1) / totalSteps) * 100;
+                return (
+                  <div
+                    key={`${sp.toolNumber}-${sp.startStep}`}
+                    className="absolute top-0 bottom-0 transition-opacity duration-200"
+                    style={{
+                      left: `${leftPct}%`,
+                      width: `${widthPct}%`,
+                      backgroundColor: sp.color,
+                      opacity: isOverview ? 0.45 : 0.24,
+                    }}
+                  />
+                );
+              })}
+
+            {/* 再生済みハイライトバー（60fps rAF が scaleX / opacity を直接駆動） */}
+            <div
+              ref={seekFillRef}
+              className={`absolute inset-0 origin-left transition-opacity duration-200 will-change-transform ${
+                isPlaying
+                  ? "bg-gradient-to-r from-[#0284c7] via-[#38bdf8] to-[#fb923c]"
+                  : "bg-gradient-to-r from-[#0ea5e9] via-[#38bdf8] to-[#7dd3fc]"
+              }`}
+            />
+
+            {/* 工具交換の区切りスリット */}
+            {totalSteps > 0 &&
+              toolChangeSteps.map((step) => (
+                <div
+                  key={`tc-${step}`}
+                  className="absolute top-0 bottom-0 w-[1.5px] bg-[#0f1117]/90"
+                  style={{ left: `${((step - 1) / totalSteps) * 100}%` }}
+                />
+              ))}
+          </div>
+
+          {/* ブレイクポイント / エラー / M00 マーカー */}
+          {totalSteps > 0 &&
+            markers.map((m, idx) => (
+              <span
+                key={`${m.kind}-${m.step}-${idx}`}
+                className={`pointer-events-none absolute top-0.5 w-1.5 h-1.5 -translate-x-1/2 rounded-full ${
+                  m.kind === "bp"
+                    ? "bg-[#ef4444] shadow-[0_0_6px_rgba(239,68,68,0.85)]"
+                    : m.kind === "error"
+                      ? "bg-[#f97316]"
+                      : "bg-[#facc15]"
+                }`}
+                style={{ left: `${(m.step / totalSteps) * 100}%` }}
+              />
+            ))}
+
+          {/* ホバー位置ガイド線 */}
+          <div
+            className={`pointer-events-none absolute top-1 bottom-1 w-px bg-white/45 transition-opacity duration-150 ${
+              hoverTrack && totalSteps > 0 ? "opacity-100" : "opacity-0"
+            }`}
+            style={{ left: `${(displayHover?.ratio ?? 0) * 100}%` }}
+          />
+
+          {/* プレイヘッド（精密ノブ：60fps rAF が translate3d で GPU 合成駆動） */}
+          <div
+            ref={seekKnobTrackRef}
+            className={`pointer-events-none absolute inset-0 will-change-transform transition-opacity duration-150 ${
+              totalSteps > 0 ? "opacity-100" : "opacity-0"
+            }`}
+          >
+            {/* 再生中の穏やかなグロウパルス（位置合わせとスケールを分離して中心ズレ防止） */}
+            {isPlaying && !isOverview && (
+              <span className="absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 flex items-center justify-center">
+                <span className="w-full h-full rounded-full bg-[#fb923c]/40 animate-ping" />
+              </span>
+            )}
+            <div
+              className={`absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 transition-[transform,background-color,border-color,box-shadow,width,height] duration-150 ease-out ${
+                isScrubbing ? "scale-125" : "scale-100 group-hover:scale-115"
+              } ${
+                isOverview
+                  ? "w-2.5 h-2.5 bg-[#4ade80] border-[#0f172a] shadow-[0_0_8px_rgba(74,222,128,0.75)]"
+                  : isPlaying
+                    ? "w-3 h-3 bg-[#fb923c] border-white shadow-[0_0_12px_rgba(251,146,60,0.95)]"
+                    : "w-3 h-3 bg-[#38bdf8] border-white shadow-[0_0_10px_rgba(56,189,248,0.85)]"
+              }`}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 下段：コンパクト・トランスポートコントロール */}
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        {/* 左：再生・ステップ・工具ジャンプ */}
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             onClick={() => onSelectSegmentIndex(0, false)}
             disabled={totalSteps === 0}
-            className="p-1 rounded hover:bg-[#2f333c] text-[#cccccc] disabled:opacity-35 transition-colors"
+            className="p-1 rounded-md hover:bg-[#252a36] text-[#94a3b8] hover:text-white disabled:opacity-30 transition-colors"
             title="加工終了後 (全景 0) へ戻す (Esc)"
           >
-            <ChevronFirst className="w-4 h-4" />
+            <ChevronFirst className="w-3.5 h-3.5" />
           </button>
+
+          {toolChangeSteps.length > 0 && (
+            <button
+              onClick={jumpPrevTool}
+              disabled={totalSteps === 0}
+              className="p-1 rounded-md hover:bg-[#252a36] text-[#94a3b8] hover:text-[#fbbf24] disabled:opacity-30 transition-colors"
+              title="前の工具交換位置へジャンプ"
+            >
+              <SkipBack className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           <button
             onClick={() => onSelectSegmentIndex(Math.max(0, activeSegmentIndex - 1), false)}
             disabled={totalSteps === 0 || activeSegmentIndex <= 0}
-            className="p-1 rounded hover:bg-[#2f333c] text-[#cccccc] disabled:opacity-35 transition-colors"
+            className="p-1 rounded-md hover:bg-[#252a36] text-[#cbd5e1] hover:text-white disabled:opacity-30 transition-colors"
             title="1ブロック戻る (←)"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
+
           <button
             onClick={onTogglePlay}
             disabled={totalSteps === 0}
-            className={`px-3 py-1 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors shadow-sm ${
+            className={`mx-1 h-7 px-3 rounded-full flex items-center gap-1.5 text-[11px] font-semibold transition-all duration-150 active:scale-95 shadow-md ${
               isPlaying
-                ? "bg-[#c2410c] hover:bg-[#ea580c] text-white"
-                : "bg-[#0078d4] hover:bg-[#1a8ad4] text-white"
+                ? "bg-gradient-to-r from-[#ea580c] to-[#f97316] hover:brightness-110 text-white shadow-[#ea580c]/30"
+                : "bg-gradient-to-r from-[#0284c7] to-[#0ea5e9] hover:brightness-110 text-white shadow-[#0ea5e9]/30"
             } disabled:opacity-35`}
             title="実時間トレース再生 / 一時停止 (Space)"
           >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            {isPlaying ? "停止" : "再生"}
+            {isPlaying ? (
+              <Pause className="w-3.5 h-3.5 fill-current" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current" />
+            )}
+            <span>{isPlaying ? "停止" : "再生"}</span>
           </button>
+
           <button
             onClick={() =>
               onSelectSegmentIndex(Math.min(totalSteps, activeSegmentIndex + 1), false)
             }
             disabled={totalSteps === 0 || activeSegmentIndex >= totalSteps}
-            className="p-1 rounded hover:bg-[#2f333c] text-[#cccccc] disabled:opacity-35 transition-colors"
+            className="p-1 rounded-md hover:bg-[#252a36] text-[#cbd5e1] hover:text-white disabled:opacity-30 transition-colors"
             title="1ブロック進む (→)"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
+
+          {toolChangeSteps.length > 0 && (
+            <button
+              onClick={jumpNextTool}
+              disabled={totalSteps === 0}
+              className="p-1 rounded-md hover:bg-[#252a36] text-[#94a3b8] hover:text-[#fbbf24] disabled:opacity-30 transition-colors"
+              title="次の工具交換位置へジャンプ"
+            >
+              <SkipForward className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           <button
             onClick={() => onSelectSegmentIndex(totalSteps, false)}
             disabled={totalSteps === 0}
-            className="p-1 rounded hover:bg-[#2f333c] text-[#cccccc] disabled:opacity-35 transition-colors"
+            className="p-1 rounded-md hover:bg-[#252a36] text-[#94a3b8] hover:text-white disabled:opacity-30 transition-colors"
             title="最終ブロックへ"
           >
-            <ChevronLast className="w-4 h-4" />
+            <ChevronLast className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        {/* 速度セレクタ */}
-        <select
-          value={playbackSpeed}
-          onChange={(e) => onChangePlaybackSpeed(Number(e.target.value))}
-          className="bg-[#16171b] border border-[#32363f] rounded px-1.5 py-0.5 text-[11px] text-[#e2e8f0] focus:outline-none focus:border-[#0078d4]"
-          title="再生速度（1x = 実機加工時間そのまま）"
-        >
-          <option value={0.25}>0.25x (スロー)</option>
-          <option value={0.5}>0.5x</option>
-          <option value={1}>1x (実機速度)</option>
-          <option value={2}>2x</option>
-          <option value={5}>5x</option>
-          <option value={10}>10x</option>
-          <option value={30}>30x (高速)</option>
-          <option value={100}>100x (超高速)</option>
-        </select>
+        {/* 中央：現在工具インジケータ（幅に余裕があるとき表示） */}
+        {currentSegment && (
+          <div className="hidden lg:flex items-center gap-1.5 min-w-0 text-[10.5px] font-mono text-[#94a3b8] px-2">
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{
+                backgroundColor:
+                  currentSegment.toolNumber > 0
+                    ? getToolColor(currentSegment.toolNumber)
+                    : "#38bdf8",
+              }}
+            />
+            <span className="text-[#e2e8f0] font-semibold shrink-0">
+              T{String(currentSegment.toolNumber).padStart(2, "0")}
+            </span>
+            {currentSegment.modalState.toolName && (
+              <span className="truncate text-[#9cdcfe] max-w-[140px]">
+                {currentSegment.modalState.toolName}
+              </span>
+            )}
+            <span className="text-[#4b5563]">·</span>
+            <span className="truncate text-[#6e7681] max-w-[180px]">
+              N{currentSegment.lineNumber} {currentSegment.rawLine.trim()}
+            </span>
+          </div>
+        )}
 
-        {/* 工具交換 (ATC) 待ち時間スキップトグル */}
-        <button
-          onClick={onToggleSkipToolChangeTime}
-          className={`px-2 py-0.5 rounded border text-[10.5px] flex items-center gap-1 shrink-0 transition-colors ${
-            skipToolChangeTime
-              ? "bg-[#094771] border-[#0078d4] text-[#7dd3fc]"
-              : "bg-[#16171b] border-[#32363f] text-[#8e95a2] hover:text-white"
-          }`}
-          title="ONにするとトレース再生中の工具交換(M06)待ち時間をスキップします（サイクルタイム集計には影響しません）"
-        >
-          <FastForward className="w-3 h-3" />
-          <span>ATCスキップ</span>
-        </button>
+        {/* 右：速度ポップオーバー・ATCスキップ・タイムコード */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* カスタム再生速度メニュー */}
+          <div className="relative" onPointerDown={(e) => e.stopPropagation()}>
+            <button
+              onClick={() => setSpeedMenuOpen((v) => !v)}
+              className={`h-6 px-2 rounded-md border font-mono text-[10.5px] flex items-center gap-1 transition-colors ${
+                speedMenuOpen
+                  ? "bg-[#0c4a6e]/70 border-[#38bdf8]/70 text-white"
+                  : "bg-[#1b1e27] border-[#2e3340] text-[#cbd5e1] hover:border-[#475569] hover:text-white"
+              }`}
+              title="再生速度を切替 (1x = 実機加工時間)"
+            >
+              <span>{currentSpeedLabel}</span>
+              <ChevronDown
+                className={`w-3 h-3 opacity-70 transition-transform duration-150 ${
+                  speedMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
 
-        {/* シークバー (0=加工終了後の全景, 1..N=加工開始〜各ブロック) */}
-        <input
-          type="range"
-          min={0}
-          max={totalSteps}
-          value={Math.min(activeSegmentIndex, totalSteps)}
-          onChange={(e) => onSelectSegmentIndex(Number(e.target.value), false)}
-          disabled={totalSteps === 0}
-          className="flex-1 accent-[#38bdf8] h-1.5 cursor-pointer"
-        />
+            {speedMenuOpen && (
+              <div className="absolute right-0 bottom-full mb-1.5 z-40 w-36 bg-[#1b1e26]/98 border border-[#343946] rounded-lg shadow-2xl py-1 text-[11px] backdrop-blur-md">
+                {SPEED_OPTIONS.map((opt) => {
+                  const active = opt.value === playbackSpeed;
+                  return (
+                    <button
+                      key={opt.value}
+                      onClick={() => {
+                        onChangePlaybackSpeed(opt.value);
+                        setSpeedMenuOpen(false);
+                      }}
+                      className={`w-full px-2.5 py-1 flex items-center justify-between font-mono text-[10.5px] transition-colors ${
+                        active
+                          ? "bg-[#094771]/85 text-white font-semibold"
+                          : "text-[#cbd5e1] hover:bg-[#282d3a] hover:text-white"
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {opt.hint && (
+                        <span className="text-[9.5px] font-sans text-[#7c8594]">{opt.hint}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
-        {/* ステップ & リアルタイム経過時間 */}
-        <div className="text-[11px] font-mono text-[#cbd5e1] whitespace-nowrap min-w-[164px] text-right">
-          <span>
-            {activeSegmentIndex === 0
-              ? `0 / ${totalSteps} (完了)`
-              : `${activeSegmentIndex} / ${totalSteps}`}
-          </span>
-          <span className="text-[#4b5563] mx-1.5">|</span>
-          <span ref={liveTimeTextRef} className="text-[#38bdf8] font-semibold">
-            {formatDuration(currentSegment?.cumulativeTimeSec ?? 0)}
-          </span>
+          {/* ATC スキップトグル */}
+          <button
+            onClick={onToggleSkipToolChangeTime}
+            className={`h-6 px-2 rounded-md border text-[10.5px] flex items-center gap-1 transition-colors ${
+              skipToolChangeTime
+                ? "bg-[#0c4a6e]/65 border-[#38bdf8]/60 text-[#7dd3fc]"
+                : "bg-[#1b1e27] border-[#2e3340] text-[#8e95a2] hover:text-white"
+            }`}
+            title="ONにするとトレース再生中の工具交換(M06)待ち時間をスキップします"
+          >
+            <FastForward className="w-3 h-3 shrink-0" />
+            <span className="hidden sm:inline">ATC省略</span>
+          </button>
+
+          {/* ステップ & タイムコード */}
+          <div className="flex items-center gap-1.5 pl-1 font-mono text-[10.5px] tabular-nums whitespace-nowrap">
+            {isOverview ? (
+              <span className="px-1.5 py-0.5 rounded bg-[#14532d]/45 border border-[#22c55e]/45 text-[#86efac] text-[9.5px] font-sans font-medium">
+                全景
+              </span>
+            ) : (
+              <span className="text-[#94a3b8]">
+                <span className="text-[#e2e8f0]">{activeSegmentIndex}</span>/{totalSteps}
+              </span>
+            )}
+            <span className="text-[#3b4252]">|</span>
+            <span className="text-[#cbd5e1]">
+              <span ref={liveTimeTextRef} className="text-[#38bdf8] font-semibold">
+                {formatDuration(currentSegment?.cumulativeTimeSec ?? 0)}
+              </span>
+              <span className="text-[#64748b] hidden md:inline">
+                {" "}
+                / {formatDuration(totalTimeSec)}
+              </span>
+            </span>
+          </div>
         </div>
       </div>
     </div>

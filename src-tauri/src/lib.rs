@@ -780,8 +780,10 @@ G01 X100. F800.
 M05
 M30
 "#;
-        let mut cfg = MachineConfig::default();
-        cfg.tool_change_mode = models::ToolChangeMode::AtcSpindle;
+        let mut cfg = MachineConfig {
+            tool_change_mode: models::ToolChangeMode::AtcSpindle,
+            ..Default::default()
+        };
         cfg.tool_comment_rules.push(models::ToolCommentRule {
             id: "rule-csaw".to_string(),
             prefix: "C-SAW".to_string(),

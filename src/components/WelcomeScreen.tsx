@@ -25,6 +25,20 @@ interface WelcomeScreenProps {
   onOpenShortcuts: () => void;
 }
 
+/** 長いファイルパスを「親フォルダ（先頭 + … + 末尾2階層）」に短縮し、末尾の識別情報を残す */
+function formatDisplayDir(fullPath: string): string {
+  const sep = fullPath.includes("\\") ? "\\" : "/";
+  const parts = fullPath.split(/[\\/]/);
+  if (parts.length <= 1) return fullPath;
+  // 末尾はファイル名本体（上段に表示済み）なので親ディレクトリ部分を取り出す
+  const dirParts = parts.slice(0, -1);
+  const dirStr = dirParts.join(sep);
+  if (dirStr.length <= 48 || dirParts.length <= 3) return dirStr;
+  const head = dirParts.slice(0, 2).join(sep);
+  const tail = dirParts.slice(-2).join(sep);
+  return `${head}${sep}…${sep}${tail}`;
+}
+
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   isMac,
   activeMachineProfile,
@@ -49,7 +63,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         backgroundSize: "100% 100%, 100% 100%, 32px 32px, 32px 32px",
       }}
     >
-      <div className="w-full max-w-[820px] space-y-7">
+      <div className="w-full max-w-[820px] min-w-0 space-y-7">
         {/* ブランドヘッダー */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#272a33] pb-5">
           <div className="flex items-center gap-3.5">
@@ -84,9 +98,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </div>
 
         {/* メイン2カラム：左＝開始アクション / 右＝最近開いたファイル */}
-        <div className="grid grid-cols-1 md:grid-cols-[1fr_1.15fr] gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-6 min-w-0">
           {/* 左：クイックアクション */}
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#7c8594]">
               開始
             </div>
@@ -147,7 +161,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           </div>
 
           {/* 右：最近開いたファイル */}
-          <div className="flex flex-col min-h-0">
+          <div className="flex flex-col min-w-0 min-h-0">
             <div className="flex items-center justify-between mb-3">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#7c8594] flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5" />
@@ -163,7 +177,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               )}
             </div>
 
-            <div className="flex-1 rounded-xl bg-[#1b1d23]/80 border border-[#2c303a] overflow-hidden flex flex-col">
+            <div className="flex-1 min-w-0 rounded-xl bg-[#1b1d23]/80 border border-[#2c303a] overflow-hidden flex flex-col">
               {recentFiles.length === 0 ? (
                 <div className="flex-1 min-h-[210px] flex flex-col items-center justify-center p-6 text-center space-y-1.5">
                   <Clock className="w-6 h-6 text-[#3b404d]" />
@@ -173,21 +187,21 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="divide-y divide-[#262932] max-h-[272px] overflow-y-auto">
+                <div className="divide-y divide-[#262932] max-h-[272px] overflow-y-auto overflow-x-hidden">
                   {recentFiles.map((item) => (
                     <button
                       key={item.path}
                       onClick={() => onOpenRecentFile(item.path)}
-                      className="w-full text-left px-3.5 py-2.5 hover:bg-[#094771]/45 transition-colors flex items-center gap-3 group"
+                      className="w-full min-w-0 text-left px-3.5 py-2.5 hover:bg-[#094771]/45 transition-colors flex items-center gap-3 group overflow-hidden"
                       title={item.path}
                     >
                       <FileCode2 className="w-4 h-4 text-[#64748b] group-hover:text-[#38bdf8] shrink-0 transition-colors" />
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 overflow-hidden">
                         <div className="font-mono text-xs font-medium text-[#e2e8f0] group-hover:text-white truncate">
                           {item.fileName}
                         </div>
                         <div className="font-mono text-[10px] text-[#6e7681] truncate mt-0.5">
-                          {item.path}
+                          {formatDisplayDir(item.path)}
                         </div>
                       </div>
                     </button>

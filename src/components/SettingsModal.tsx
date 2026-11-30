@@ -1,0 +1,1050 @@
+import React, { useMemo, useState } from "react";
+import {
+  ArrowDownToLine,
+  Box,
+  Check,
+  FileCode2,
+  Keyboard,
+  PlayCircle,
+  RotateCcw,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import pkg from "../../package.json";
+import type { DisplayOptions } from "../types/nc";
+import {
+  type AppPreferences,
+  DEFAULT_APP_PREFERENCES,
+  VIEWPORT_BG_PRESETS,
+  VIEWPORT_FEEL_PRESETS,
+} from "../types/preferences";
+
+export type SettingsCategory = "viewport" | "playback" | "editor" | "general";
+
+interface SettingsModalProps {
+  open: boolean;
+  isMac: boolean;
+  initialCategory?: SettingsCategory;
+  preferences: AppPreferences;
+  onUpdatePreferences: (patch: Partial<AppPreferences>) => void;
+  onResetPreferences: () => void;
+  // 既存アプリ状態との統合コントロール
+  displayOptions: DisplayOptions;
+  onUpdateDisplayOptions: (patch: Partial<DisplayOptions>) => void;
+  editorFontSize: number;
+  onChangeEditorFontSize: (size: number) => void;
+  playbackSpeed: number;
+  onChangePlaybackSpeed: (speed: number) => void;
+  skipToolChangeTime: boolean;
+  onToggleSkipToolChangeTime: () => void;
+  recentFilesCount: number;
+  onResetCameraViews: () => void;
+  onClearRecentFiles: () => void;
+  onCheckForUpdates: () => void;
+  onOpenShortcuts: () => void;
+  onClose: () => void;
+}
+
+const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2, 5, 10, 30, 100] as const;
+
+const CATEGORIES: ReadonlyArray<{
+  id: SettingsCategory;
+  label: string;
+  desc: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "viewport", label: "3D ビューポート", desc: "慣性・感度・背景", icon: Box },
+  { id: "playback", label: "再生・シークバー", desc: "速度・補間・工具", icon: PlayCircle },
+  { id: "editor", label: "エディタ・ファイル", desc: "文字・折り返し・保存", icon: FileCode2 },
+  { id: "general", label: "一般・データ管理", desc: "更新・初期化", icon: SlidersHorizontal },
+];
+
+// dampingFactor (小さいほど強慣性) ⇔ UI 表示用 0..100% (大きいほど強慣性) 変換
+const cameraDampingToPct = (d: number) => Math.round(((0.3 - d) / (0.3 - 0.03)) * 100);
+const pctToCameraDamping = (pct: number) =>
+  Number((0.3 - (Math.max(0, Math.min(100, pct)) / 100) * (0.3 - 0.03)).toFixed(3));
+
+const zoomDampingToPct = (d: number) => Math.round(((0.3 - d) / (0.3 - 0.04)) * 100);
+const pctToZoomDamping = (pct: number) =>
+  Number((0.3 - (Math.max(0, Math.min(100, pct)) / 100) * (0.3 - 0.04)).toFixed(3));
+
+const inertiaDescriptor = (pct: number): string => {
+  if (pct <= 20) return "キレ重視";
+  if (pct <= 55) return "軽め";
+  if (pct <= 80) return "標準";
+  return "しっとり強め";
+};
+
+const ToggleSwitch: React.FC<{
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+}> = ({ checked, onChange, disabled }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    disabled={disabled}
+    onClick={() => onChange(!checked)}
+    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-150 ${
+      checked
+        ? "bg-[#0284c7] border-[#38bdf8]/70 shadow-[0_0_8px_rgba(56,189,248,0.35)]"
+        : "bg-[#242834] border-[#383e4f]"
+    } disabled:opacity-40`}
+  >
+    <span
+      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-150 ease-out ${
+        checked ? "translate-x-[18px]" : "translate-x-[2px]"
+      }`}
+    />
+  </button>
+);
+
+const SettingRow: React.FC<{
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+  disabled?: boolean;
+}> = ({ title, description, children, disabled }) => (
+  <div
+    className={`flex items-center justify-between gap-4 py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] transition-opacity ${
+      disabled ? "opacity-45 pointer-events-none" : ""
+    }`}
+  >
+    <div className="min-w-0 flex-1">
+      <div className="text-[12px] font-medium text-[#e2e8f0] leading-snug">{title}</div>
+      {description && (
+        <div className="text-[10.5px] text-[#8b95a7] mt-0.5 leading-relaxed">{description}</div>
+      )}
+    </div>
+    <div className="shrink-0">{children}</div>
+  </div>
+);
+
+const SliderRow: React.FC<{
+  title: string;
+  description?: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  displayValue: string;
+  minLabel?: string;
+  maxLabel?: string;
+  isModified?: boolean;
+  disabled?: boolean;
+  onReset?: () => void;
+  onChange: (next: number) => void;
+}> = ({
+  title,
+  description,
+  value,
+  min,
+  max,
+  step,
+  displayValue,
+  minLabel,
+  maxLabel,
+  isModified,
+  disabled,
+  onReset,
+  onChange,
+}) => (
+  <div
+    className={`py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] space-y-2 transition-opacity ${
+      disabled ? "opacity-40 pointer-events-none" : ""
+    }`}
+  >
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <div className="text-[12px] font-medium text-[#e2e8f0] leading-snug">{title}</div>
+        {description && (
+          <div className="text-[10.5px] text-[#8b95a7] mt-0.5 leading-relaxed">{description}</div>
+        )}
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <span className="px-2 py-0.5 rounded bg-[#14171f] border border-[#2f3646] font-mono text-[11px] text-[#7dd3fc] tabular-nums">
+          {displayValue}
+        </span>
+        {onReset && (
+          <button
+            type="button"
+            onClick={onReset}
+            disabled={!isModified}
+            title="初期値に戻す"
+            className={`p-1 rounded transition-colors ${
+              isModified
+                ? "text-[#94a3b8] hover:text-white hover:bg-[#2b3140]"
+                : "text-[#3f4656] cursor-default"
+            }`}
+          >
+            <RotateCcw className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+    </div>
+    <div className="space-y-1">
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full h-1.5 accent-[#38bdf8] bg-[#2a3040] rounded-lg cursor-pointer"
+      />
+      {(minLabel || maxLabel) && (
+        <div className="flex items-center justify-between text-[9.5px] text-[#6e7789]">
+          <span>{minLabel}</span>
+          <span>{maxLabel}</span>
+        </div>
+      )}
+    </div>
+  </div>
+);
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  isMac,
+  initialCategory = "viewport",
+  preferences,
+  onUpdatePreferences,
+  onResetPreferences,
+  displayOptions,
+  onUpdateDisplayOptions,
+  editorFontSize,
+  onChangeEditorFontSize,
+  playbackSpeed,
+  onChangePlaybackSpeed,
+  skipToolChangeTime,
+  onToggleSkipToolChangeTime,
+  recentFilesCount,
+  onResetCameraViews,
+  onClearRecentFiles,
+  onCheckForUpdates,
+  onOpenShortcuts,
+  onClose,
+}) => {
+  const [category, setCategory] = useState<SettingsCategory>(initialCategory);
+  const [query, setQuery] = useState("");
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+
+  const normalizedQuery = query.trim().toLowerCase();
+
+  const matches = (keywords: string) =>
+    !normalizedQuery || keywords.toLowerCase().includes(normalizedQuery);
+
+  const activeFeelPresetId = useMemo(() => {
+    for (const preset of VIEWPORT_FEEL_PRESETS) {
+      const p = preset.patch;
+      if (
+        p.enableCameraInertia === preferences.enableCameraInertia &&
+        p.enableZoomInertia === preferences.enableZoomInertia &&
+        Math.abs((p.cameraDamping ?? preferences.cameraDamping) - preferences.cameraDamping) <
+          0.005 &&
+        Math.abs((p.zoomDamping ?? preferences.zoomDamping) - preferences.zoomDamping) < 0.005
+      ) {
+        return preset.id;
+      }
+    }
+    return null;
+  }, [
+    preferences.enableCameraInertia,
+    preferences.enableZoomInertia,
+    preferences.cameraDamping,
+    preferences.zoomDamping,
+  ]);
+
+  if (!open) return null;
+
+  const camInertiaPct = cameraDampingToPct(preferences.cameraDamping);
+  const zoomInertiaPct = zoomDampingToPct(preferences.zoomDamping);
+
+  const showSection = (sec: SettingsCategory) => Boolean(normalizedQuery) || category === sec;
+
+  const handleResetCategory = () => {
+    if (category === "viewport") {
+      onUpdatePreferences({
+        enableCameraInertia: DEFAULT_APP_PREFERENCES.enableCameraInertia,
+        cameraDamping: DEFAULT_APP_PREFERENCES.cameraDamping,
+        enableZoomInertia: DEFAULT_APP_PREFERENCES.enableZoomInertia,
+        zoomDamping: DEFAULT_APP_PREFERENCES.zoomDamping,
+        zoomSpeed: DEFAULT_APP_PREFERENCES.zoomSpeed,
+        invertZoom: DEFAULT_APP_PREFERENCES.invertZoom,
+        zoomToCursor: DEFAULT_APP_PREFERENCES.zoomToCursor,
+        rotateSpeed: DEFAULT_APP_PREFERENCES.rotateSpeed,
+        panSpeed: DEFAULT_APP_PREFERENCES.panSpeed,
+        defaultNavMode: DEFAULT_APP_PREFERENCES.defaultNavMode,
+        highDpi: DEFAULT_APP_PREFERENCES.highDpi,
+        viewportBg: DEFAULT_APP_PREFERENCES.viewportBg,
+      });
+    } else if (category === "playback") {
+      onUpdatePreferences({
+        smoothSeekBar: DEFAULT_APP_PREFERENCES.smoothSeekBar,
+      });
+      onChangePlaybackSpeed(30);
+    } else if (category === "editor") {
+      onUpdatePreferences({
+        editorWordWrap: DEFAULT_APP_PREFERENCES.editorWordWrap,
+        editorFollowTrace: DEFAULT_APP_PREFERENCES.editorFollowTrace,
+        defaultEncoding: DEFAULT_APP_PREFERENCES.defaultEncoding,
+        defaultWatchExternal: DEFAULT_APP_PREFERENCES.defaultWatchExternal,
+      });
+      onChangeEditorFontSize(13);
+    } else {
+      onUpdatePreferences({
+        autoCheckUpdate: DEFAULT_APP_PREFERENCES.autoCheckUpdate,
+      });
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[3px] flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[780px] h-[min(84vh,640px)] bg-[#151820] border border-[#2f3545] rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col select-none"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* ヘッダー */}
+        <div className="px-5 py-3.5 border-b border-[#252a37] bg-[#191c26] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-lg bg-[#0c4a6e]/70 border border-[#38bdf8]/40 flex items-center justify-center">
+              <Settings className="w-4 h-4 text-[#38bdf8]" />
+            </div>
+            <div>
+              <h2 className="text-[13.5px] font-semibold text-[#f1f5f9] leading-tight">
+                環境設定
+              </h2>
+              <p className="text-[10.5px] text-[#8b95a7]">
+                3Dビュー操作感・再生・エディタのカスタマイズ（変更はリアルタイムに反映されます）
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[#8e95a2] hover:text-white hover:bg-[#2a3040] transition-colors"
+            title="閉じる (Esc)"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* 本体 2ペイン */}
+        <div className="flex-1 flex min-h-0">
+          {/* 左ナビゲーション */}
+          <aside className="w-[205px] shrink-0 border-r border-[#252a37] bg-[#13161d] p-3 flex flex-col gap-2">
+            {/* 設定検索 */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#6e7789] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="設定を検索..."
+                className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#1c202b] border border-[#2c3242] focus:border-[#38bdf8]/70 focus:outline-none text-[11.5px] text-[#e2e8f0] placeholder:text-[#647084]"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#6e7789] hover:text-white"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {/* カテゴリリスト */}
+            <nav className="flex flex-col gap-1 mt-1">
+              {CATEGORIES.map((item) => {
+                const Icon = item.icon;
+                const active = !normalizedQuery && category === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setQuery("");
+                      setCategory(item.id);
+                    }}
+                    className={`w-full text-left px-2.5 py-2 rounded-lg flex items-center gap-2.5 transition-all ${
+                      active
+                        ? "bg-[#0c4a6e]/55 border border-[#38bdf8]/45 text-white shadow-sm"
+                        : "border border-transparent text-[#9aa4b5] hover:bg-[#1e222e] hover:text-[#e2e8f0]"
+                    }`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${active ? "text-[#38bdf8]" : "text-[#717c91]"}`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-medium truncate">{item.label}</div>
+                      <div className="text-[9.5px] text-[#6e788a] truncate">{item.desc}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="mt-auto pt-3 border-t border-[#222734] text-[10px] text-[#647084] px-1 space-y-1">
+              <div className="flex items-center justify-between">
+                <span>ショートカット</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-[#1d212c] border border-[#2e3445] font-mono text-[9.5px] text-[#cbd5e1]">
+                  {isMac ? "⌘," : "Ctrl+,"}
+                </kbd>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>バージョン</span>
+                <span className="font-mono text-[#94a3b8]">v{pkg.version}</span>
+              </div>
+            </div>
+          </aside>
+
+          {/* 右コンテンツエリア */}
+          <div className="flex-1 overflow-y-auto p-5 space-y-5">
+            {/* ==================== 1. 3D ビューポート ==================== */}
+            {showSection("viewport") && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[12px] font-semibold text-[#7dd3fc] flex items-center gap-1.5">
+                    <Box className="w-3.5 h-3.5" />
+                    3D ビューポート・操作感
+                  </h3>
+                </div>
+
+                {/* 操作感プリセット */}
+                {matches("プリセット 操作感 ダイレクト バランス なめらか 慣性 cad") && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-[#94a3b8] flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-[#fbbf24]" />
+                      操作感クイックプリセット
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {VIEWPORT_FEEL_PRESETS.map((preset) => {
+                        const selected = activeFeelPresetId === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => onUpdatePreferences(preset.patch)}
+                            className={`text-left p-2.5 rounded-xl border transition-all ${
+                              selected
+                                ? "bg-[#0c4a6e]/45 border-[#38bdf8] shadow-[0_0_12px_rgba(56,189,248,0.18)]"
+                                : "bg-[#1c202a] border-[#2c3242] hover:border-[#475569] hover:bg-[#222734]"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[11.5px] font-semibold text-[#f1f5f9]">
+                                {preset.label}
+                              </span>
+                              {selected && <Check className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />}
+                            </div>
+                            <div className="text-[10px] text-[#8b95a7] mt-0.5">
+                              {preset.subtitle}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* スクロール（ズーム）慣性 */}
+                {matches("スクロール ズーム 慣性 ホイール なめらか 減速") && (
+                  <div className="space-y-2">
+                    <SettingRow
+                      title="スクロール（ズーム）慣性"
+                      description="マウスホイール拡大・縮小時にカチカチ跳ねず、滑らかに減速停止します"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.enableZoomInertia}
+                        onChange={(v) => onUpdatePreferences({ enableZoomInertia: v })}
+                      />
+                    </SettingRow>
+
+                    <SliderRow
+                      title="スクロール慣性の強さ"
+                      description="高いほどズームの余韻が長くしっとり止まります"
+                      value={zoomInertiaPct}
+                      min={0}
+                      max={100}
+                      step={2}
+                      displayValue={`${zoomInertiaPct}% · ${inertiaDescriptor(zoomInertiaPct)}`}
+                      minLabel="キレ重視 (すぐ停止)"
+                      maxLabel="しっとり強め (長めの余韻)"
+                      disabled={!preferences.enableZoomInertia}
+                      isModified={
+                        Math.abs(preferences.zoomDamping - DEFAULT_APP_PREFERENCES.zoomDamping) >
+                        0.004
+                      }
+                      onReset={() =>
+                        onUpdatePreferences({ zoomDamping: DEFAULT_APP_PREFERENCES.zoomDamping })
+                      }
+                      onChange={(pct) =>
+                        onUpdatePreferences({ zoomDamping: pctToZoomDamping(pct) })
+                      }
+                    />
+                  </div>
+                )}
+
+                {/* カメラ回転・パン慣性 */}
+                {matches("カメラ 回転 パン 慣性 ダンピング 減速") && (
+                  <div className="space-y-2">
+                    <SettingRow
+                      title="カメラ回転・パン慣性（ダンピング）"
+                      description="3D回転や平行移動を離したあとに自然な減速を付けます。OFFで即座にピタッと停止します"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.enableCameraInertia}
+                        onChange={(v) => onUpdatePreferences({ enableCameraInertia: v })}
+                      />
+                    </SettingRow>
+
+                    <SliderRow
+                      title="カメラ慣性の強さ"
+                      description="高いほど回転・移動のブレーキが緩やかで滑らかになります"
+                      value={camInertiaPct}
+                      min={0}
+                      max={100}
+                      step={2}
+                      displayValue={`${camInertiaPct}% · ${inertiaDescriptor(camInertiaPct)}`}
+                      minLabel="キレ重視 (すぐ停止)"
+                      maxLabel="しっとり強め (滑らか)"
+                      disabled={!preferences.enableCameraInertia}
+                      isModified={
+                        Math.abs(
+                          preferences.cameraDamping - DEFAULT_APP_PREFERENCES.cameraDamping,
+                        ) > 0.004
+                      }
+                      onReset={() =>
+                        onUpdatePreferences({
+                          cameraDamping: DEFAULT_APP_PREFERENCES.cameraDamping,
+                        })
+                      }
+                      onChange={(pct) =>
+                        onUpdatePreferences({ cameraDamping: pctToCameraDamping(pct) })
+                      }
+                    />
+                  </div>
+                )}
+
+                {/* ズーム方向・カーソル基準・感度 */}
+                {matches("ズーム 速度 感度 反転 カーソル 回転 パン 左ドラッグ 操作") && (
+                  <div className="space-y-2">
+                    <SliderRow
+                      title="ホイールズーム感度"
+                      description="1回のスクロールで拡大・縮小する倍率の強さ"
+                      value={preferences.zoomSpeed}
+                      min={0.3}
+                      max={3.0}
+                      step={0.05}
+                      displayValue={`${preferences.zoomSpeed.toFixed(2)}x`}
+                      minLabel="ゆっくり (精密)"
+                      maxLabel="速い (ダイナミック)"
+                      isModified={
+                        Math.abs(preferences.zoomSpeed - DEFAULT_APP_PREFERENCES.zoomSpeed) > 0.01
+                      }
+                      onReset={() =>
+                        onUpdatePreferences({ zoomSpeed: DEFAULT_APP_PREFERENCES.zoomSpeed })
+                      }
+                      onChange={(v) => onUpdatePreferences({ zoomSpeed: v })}
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <SliderRow
+                        title="3D回転感度"
+                        value={preferences.rotateSpeed}
+                        min={0.3}
+                        max={2.5}
+                        step={0.05}
+                        displayValue={`${preferences.rotateSpeed.toFixed(2)}x`}
+                        isModified={
+                          Math.abs(
+                            preferences.rotateSpeed - DEFAULT_APP_PREFERENCES.rotateSpeed,
+                          ) > 0.01
+                        }
+                        onReset={() =>
+                          onUpdatePreferences({
+                            rotateSpeed: DEFAULT_APP_PREFERENCES.rotateSpeed,
+                          })
+                        }
+                        onChange={(v) => onUpdatePreferences({ rotateSpeed: v })}
+                      />
+                      <SliderRow
+                        title="平行移動 (パン) 感度"
+                        value={preferences.panSpeed}
+                        min={0.3}
+                        max={2.5}
+                        step={0.05}
+                        displayValue={`${preferences.panSpeed.toFixed(2)}x`}
+                        isModified={
+                          Math.abs(preferences.panSpeed - DEFAULT_APP_PREFERENCES.panSpeed) > 0.01
+                        }
+                        onReset={() =>
+                          onUpdatePreferences({ panSpeed: DEFAULT_APP_PREFERENCES.panSpeed })
+                        }
+                        onChange={(v) => onUpdatePreferences({ panSpeed: v })}
+                      />
+                    </div>
+
+                    <SettingRow
+                      title="ホイールズームの方向を反転"
+                      description="マウスホイールの拡大・縮小方向を逆向きにします（CADソフトの癖に合わせて調整）"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.invertZoom}
+                        onChange={(v) => onUpdatePreferences({ invertZoom: v })}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="マウスカーソル位置を中心にズーム"
+                      description="ONにするとポインタが指している加工箇所に向かって寄るように拡大します"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.zoomToCursor}
+                        onChange={(v) => onUpdatePreferences({ zoomToCursor: v })}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="左ドラッグの既定操作"
+                      description="通常モード時に左ボタンドラッグ（または1本指ドラッグ）で行う操作"
+                    >
+                      <div className="inline-flex rounded-lg bg-[#14171f] border border-[#2d3342] p-0.5 text-[11px]">
+                        {(
+                          [
+                            ["pan", "パン移動 (CAD)"],
+                            ["orbit", "3D回転 (オービット)"],
+                          ] as const
+                        ).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => onUpdatePreferences({ defaultNavMode: mode })}
+                            className={`px-2.5 py-1 rounded-md transition-colors ${
+                              preferences.defaultNavMode === mode
+                                ? "bg-[#0284c7] text-white font-medium"
+                                : "text-[#94a3b8] hover:text-white"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </SettingRow>
+                  </div>
+                )}
+
+                {/* 背景テーマ & HiDPI */}
+                {matches("背景 テーマ 色 高解像度 retina hidpi 描画 軽い") && (
+                  <div className="space-y-2">
+                    <div className="py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] space-y-2">
+                      <div>
+                        <div className="text-[12px] font-medium text-[#e2e8f0]">
+                          3D ビューポート背景テーマ
+                        </div>
+                        <div className="text-[10.5px] text-[#8b95a7] mt-0.5">
+                          作業場の明るさや好みに合わせて背景コントラストを切り替えられます
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {VIEWPORT_BG_PRESETS.map((bg) => {
+                          const selected = preferences.viewportBg === bg.id;
+                          return (
+                            <button
+                              key={bg.id}
+                              type="button"
+                              onClick={() => onUpdatePreferences({ viewportBg: bg.id })}
+                              className={`flex items-center gap-2.5 p-2 rounded-lg border text-left transition-all ${
+                                selected
+                                  ? "bg-[#0c4a6e]/40 border-[#38bdf8]"
+                                  : "bg-[#151821] border-[#2b3140] hover:border-[#475569]"
+                              }`}
+                            >
+                              <span
+                                className="w-7 h-7 rounded-md border border-white/15 shrink-0 shadow-inner"
+                                style={{ background: bg.swatch }}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[11px] font-medium text-[#f1f5f9] truncate">
+                                  {bg.label}
+                                </div>
+                                <div className="text-[9.5px] text-[#7f8a9d] truncate">
+                                  {bg.description}
+                                </div>
+                              </div>
+                              {selected && <Check className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <SettingRow
+                      title="高解像度レンダリング (HiDPI / Retina)"
+                      description="線をくっきり描画します。タブレットや低スペックPCで動作を軽くしたい場合は OFF にできます"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.highDpi}
+                        onChange={(v) => onUpdatePreferences({ highDpi: v })}
+                      />
+                    </SettingRow>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* ==================== 2. 再生・シークバー ==================== */}
+            {showSection("playback") && (
+              <section className="space-y-3">
+                <h3 className="text-[12px] font-semibold text-[#7dd3fc] flex items-center gap-1.5">
+                  <PlayCircle className="w-3.5 h-3.5" />
+                  トレース再生・シークバー
+                </h3>
+
+                {matches("シークバー アニメーション スムーズ 補間 滑らか") && (
+                  <SettingRow
+                    title="シークバーのスムーズ補間アニメーション"
+                    description="再生・コマ送り・工具ジャンプ時のプレイヘッド移動を 60fps で滑らかにアニメーションさせます"
+                  >
+                    <ToggleSwitch
+                      checked={preferences.smoothSeekBar}
+                      onChange={(v) => onUpdatePreferences({ smoothSeekBar: v })}
+                    />
+                  </SettingRow>
+                )}
+
+                {matches("再生 速度 倍速 実機 時間") && (
+                  <div className="py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] space-y-2">
+                    <div>
+                      <div className="text-[12px] font-medium text-[#e2e8f0]">トレース再生速度</div>
+                      <div className="text-[10.5px] text-[#8b95a7] mt-0.5">
+                        1x で実機の計算サイクルタイムと等速再生します（タイムライン上の速度メニューと連動）
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PLAYBACK_SPEEDS.map((spd) => {
+                        const active = playbackSpeed === spd;
+                        return (
+                          <button
+                            key={spd}
+                            type="button"
+                            onClick={() => onChangePlaybackSpeed(spd)}
+                            className={`px-2.5 py-1 rounded-md font-mono text-[11px] border transition-colors ${
+                              active
+                                ? "bg-[#0284c7] border-[#38bdf8] text-white font-semibold"
+                                : "bg-[#151821] border-[#2c3242] text-[#cbd5e1] hover:border-[#475569] hover:text-white"
+                            }`}
+                          >
+                            {spd}x
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {matches("工具交換 atc m06 スキップ 省略 待ち時間") && (
+                  <SettingRow
+                    title="工具交換 (M06) の待ち時間を省略"
+                    description="ON にすると再生中の ATC 待機時間を瞬時にスキップして加工動作だけを確認できます"
+                  >
+                    <ToggleSwitch
+                      checked={skipToolChangeTime}
+                      onChange={onToggleSkipToolChangeTime}
+                    />
+                  </SettingRow>
+                )}
+
+                {matches("未来 パス 隠す トレース クリップ 3d 工具 モデル") && (
+                  <div className="space-y-2">
+                    <SettingRow
+                      title="再生中は未加工パス（未来の軌道）を隠す"
+                      description="現在の工具位置までの加工済み軌道だけを表示し、加工順序を追いやすくします"
+                    >
+                      <ToggleSwitch
+                        checked={displayOptions.traceClipFuture}
+                        onChange={(v) => onUpdateDisplayOptions({ traceClipFuture: v })}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="3D 工具モデルを表示"
+                      description="トレース中にエンドミル・ドリル等の 3D 工具形状と回転アニメーションを表示します"
+                    >
+                      <ToggleSwitch
+                        checked={displayOptions.showToolModel}
+                        onChange={(v) => onUpdateDisplayOptions({ showToolModel: v })}
+                      />
+                    </SettingRow>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* ==================== 3. エディタ・ファイル ==================== */}
+            {showSection("editor") && (
+              <section className="space-y-3">
+                <h3 className="text-[12px] font-semibold text-[#7dd3fc] flex items-center gap-1.5">
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  NC エディタ・ファイル
+                </h3>
+
+                {matches("文字 サイズ フォント エディタ 大きさ") && (
+                  <div className="space-y-2">
+                    <SliderRow
+                      title="エディタ文字サイズ"
+                      description="NC プログラム本文のフォントサイズ（エディタ右上の A- / A+ と連動）"
+                      value={editorFontSize}
+                      min={9}
+                      max={24}
+                      step={1}
+                      displayValue={`${editorFontSize} px`}
+                      minLabel="9 px (コンパクト)"
+                      maxLabel="24 px (タブレット・現場向け大きく)"
+                      isModified={editorFontSize !== 13}
+                      onReset={() => onChangeEditorFontSize(13)}
+                      onChange={onChangeEditorFontSize}
+                    />
+                    <div className="px-3 py-2 rounded-lg bg-[#14171f] border border-[#2a2f3d] font-mono overflow-hidden">
+                      <div className="text-[9.5px] text-[#64748b] mb-1 font-sans">
+                        プレビュー ({editorFontSize}px)
+                      </div>
+                      <div style={{ fontSize: `${editorFontSize}px`, lineHeight: 1.55 }}>
+                        <div>
+                          <span className="text-[#c586c0]">T01</span>{" "}
+                          <span className="text-[#dcdcaa]">M06</span>{" "}
+                          <span className="text-[#6a9955]">(EM10-4F FINISH)</span>
+                        </div>
+                        <div>
+                          <span className="text-[#569cd6]">G54 G00</span>{" "}
+                          <span className="text-[#9cdcfe]">X50.000 Y25.000</span>{" "}
+                          <span className="text-[#b5cea8]">S6000</span>{" "}
+                          <span className="text-[#dcdcaa]">M03</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {matches("折り返し word wrap スクロール 追従 自動 トレース") && (
+                  <div className="space-y-2">
+                    <SettingRow
+                      title="長い行を折り返して表示 (Word Wrap)"
+                      description="コメントや長いマクロ式を横スクロールせずにウィンドウ幅で折り返します"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.editorWordWrap}
+                        onChange={(v) => onUpdatePreferences({ editorWordWrap: v })}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="トレース再生時に現在行へ自動追従"
+                      description="再生やシークに合わせてエディタのスクロール位置を現在実行中のブロックへ自動追従します"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.editorFollowTrace}
+                        onChange={(v) => onUpdatePreferences({ editorFollowTrace: v })}
+                      />
+                    </SettingRow>
+                  </div>
+                )}
+
+                {matches("文字コード utf-8 shift-jis 監視 自動 リロード 保存") && (
+                  <div className="space-y-2">
+                    <SettingRow
+                      title="新規作成時の既定文字コード"
+                      description="NC ファイルを新規作成する際の既定エンコーディング（工場の実機仕様に合わせて選択）"
+                    >
+                      <div className="inline-flex rounded-lg bg-[#14171f] border border-[#2d3342] p-0.5 text-[11px] font-mono">
+                        {(["UTF-8", "Shift-JIS"] as const).map((enc) => (
+                          <button
+                            key={enc}
+                            type="button"
+                            onClick={() => onUpdatePreferences({ defaultEncoding: enc })}
+                            className={`px-2.5 py-1 rounded-md transition-colors ${
+                              preferences.defaultEncoding === enc
+                                ? "bg-[#0284c7] text-white font-semibold"
+                                : "text-[#94a3b8] hover:text-white"
+                            }`}
+                          >
+                            {enc}
+                          </button>
+                        ))}
+                      </div>
+                    </SettingRow>
+
+                    <SettingRow
+                      title="外部ファイル変更の自動監視 (既定)"
+                      description="CAM や外部エディタでファイルを保存したときに自動で再読み込みします"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.defaultWatchExternal}
+                        onChange={(v) => onUpdatePreferences({ defaultWatchExternal: v })}
+                      />
+                    </SettingRow>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* ==================== 4. 一般・データ管理 ==================== */}
+            {showSection("general") && (
+              <section className="space-y-3">
+                <h3 className="text-[12px] font-semibold text-[#7dd3fc] flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  一般・データ管理
+                </h3>
+
+                {matches("アップデート 更新 自動 確認 バージョン") && (
+                  <SettingRow
+                    title="起動時にアップデートを自動確認"
+                    description="デスクトップ版起動時に最新リリースがあるかバックグラウンドで確認します"
+                  >
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onCheckForUpdates();
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[11px] text-[#cbd5e1] hover:text-white flex items-center gap-1 transition-colors"
+                      >
+                        <ArrowDownToLine className="w-3 h-3 text-[#38bdf8]" />
+                        今すぐ確認
+                      </button>
+                      <ToggleSwitch
+                        checked={preferences.autoCheckUpdate}
+                        onChange={(v) => onUpdatePreferences({ autoCheckUpdate: v })}
+                      />
+                    </div>
+                  </SettingRow>
+                )}
+
+                {matches("カメラ 角度 リセット 履歴 クリア 初期化 データ") && (
+                  <div className="space-y-2">
+                    <SettingRow
+                      title="記憶済みカメラ角度を初期位置へリセット"
+                      description="各ペインの自由回転角度を既定の ISO / XY / XZ / YZ に戻します"
+                    >
+                      <button
+                        type="button"
+                        onClick={onResetCameraViews}
+                        className="px-2.5 py-1 rounded-md bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[11px] text-[#cbd5e1] hover:text-white flex items-center gap-1 transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        角度をリセット
+                      </button>
+                    </SettingRow>
+
+                    <SettingRow
+                      title="最近開いたファイルの履歴をクリア"
+                      description={`スタート画面・ファイルメニューに表示される履歴を削除します（現在 ${recentFilesCount} 件）`}
+                    >
+                      <button
+                        type="button"
+                        disabled={recentFilesCount === 0}
+                        onClick={onClearRecentFiles}
+                        className="px-2.5 py-1 rounded-md bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[11px] text-[#cbd5e1] hover:text-white disabled:opacity-40 flex items-center gap-1 transition-colors"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        履歴を削除
+                      </button>
+                    </SettingRow>
+
+                    <SettingRow
+                      title="アプリ環境設定をすべて初期値へ戻す"
+                      description="3D操作・再生・エディタ設定を初期状態に戻します（※登録済みのマシン設定や置換ルールは保持されます）"
+                    >
+                      {confirmResetAll ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onResetPreferences();
+                              setConfirmResetAll(false);
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-[#b91c1c] hover:bg-[#dc2626] text-white text-[11px] font-medium transition-colors"
+                          >
+                            リセット実行
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmResetAll(false)}
+                            className="px-2 py-1 rounded-md bg-[#232836] text-[#94a3b8] hover:text-white text-[11px]"
+                          >
+                            キャンセル
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetAll(true)}
+                          className="px-2.5 py-1 rounded-md bg-[#3b1c22]/80 hover:bg-[#5c232d] border border-[#ef4444]/40 text-[11px] text-[#fca5a5] transition-colors"
+                        >
+                          初期値に戻す
+                        </button>
+                      )}
+                    </SettingRow>
+                  </div>
+                )}
+
+                {matches("ショートカット ガイド ヘルプ") && (
+                  <SettingRow
+                    title="キーボードショートカット & 3D操作ガイド"
+                    description="登録されているショートカットキーとマウス操作一覧を確認します"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenShortcuts();
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[11px] text-[#cbd5e1] hover:text-white flex items-center gap-1 transition-colors"
+                    >
+                      <Keyboard className="w-3 h-3 text-[#38bdf8]" />
+                      一覧を開く
+                    </button>
+                  </SettingRow>
+                )}
+              </section>
+            )}
+          </div>
+        </div>
+
+        {/* フッター */}
+        <div className="px-5 py-2.5 border-t border-[#252a37] bg-[#191c26] flex items-center justify-between gap-3 shrink-0 text-[11px]">
+          <div className="flex items-center gap-3">
+            <span className="text-[#788296]">すべての変更は自動で保存されます</span>
+            {!normalizedQuery && (
+              <button
+                type="button"
+                onClick={handleResetCategory}
+                className="text-[#94a3b8] hover:text-[#7dd3fc] flex items-center gap-1 transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" />
+                このカテゴリを初期値へ
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0ea5e9] text-white font-medium transition-colors"
+          >
+            閉じる
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

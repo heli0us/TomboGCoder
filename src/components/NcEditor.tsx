@@ -1,5 +1,12 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { EditorState, RangeSet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import {
+  Compartment,
+  EditorState,
+  RangeSet,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+} from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -47,6 +54,8 @@ interface NcEditorProps {
   value: string;
   onChange: (value: string) => void;
   fontSize?: number;
+  wordWrap?: boolean;
+  followTrace?: boolean;
   activeLine: number | null;
   diagnostics: Diagnostic[];
   breakpoints: number[];
@@ -295,6 +304,8 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       value,
       onChange,
       fontSize = 13,
+      wordWrap = false,
+      followTrace = true,
       activeLine,
       diagnostics,
       breakpoints,
@@ -305,6 +316,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
   ) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const wordWrapCompartmentRef = useRef<Compartment | null>(null);
     const onChangeRef = useRef(onChange);
     const onLineClickRef = useRef(onLineClick);
     const onToggleBpRef = useRef(onToggleBreakpoint);
@@ -413,6 +425,9 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       },
     });
 
+    const wrapComp = new Compartment();
+    wordWrapCompartmentRef.current = wrapComp;
+
     const state = EditorState.create({
       doc: value,
       extensions: [
@@ -426,6 +441,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
         search({ top: true }),
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         vscodeDarkTheme,
+        wrapComp.of(wordWrap ? EditorView.lineWrapping : []),
         gcodeHighlightPlugin,
         traceLineField,
         diagnosticsLineField,
@@ -470,17 +486,32 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
     }
   }, [value]);
 
+  // 行の折り返し設定をリアルタイム反映
+  useEffect(() => {
+    const view = viewRef.current;
+    const comp = wordWrapCompartmentRef.current;
+    if (!view || !comp) return;
+    view.dispatch({
+      effects: comp.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+    });
+  }, [wordWrap]);
+
   // 現在トレース行のハイライト＆自動スクロール
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const effects: StateEffect<unknown>[] = [setTraceLineEffect.of(activeLine)];
-    if (activeLine !== null && activeLine >= 1 && activeLine <= view.state.doc.lines) {
+    if (
+      followTrace &&
+      activeLine !== null &&
+      activeLine >= 1 &&
+      activeLine <= view.state.doc.lines
+    ) {
       const line = view.state.doc.line(activeLine);
       effects.push(EditorView.scrollIntoView(line.from, { y: "nearest" }));
     }
     view.dispatch({ effects });
-  }, [activeLine]);
+  }, [activeLine, followTrace]);
 
   // 診断エラー・警告行のハイライト
   useEffect(() => {

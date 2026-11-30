@@ -15,10 +15,12 @@ import {
   getToolColor,
 } from "../types/nc";
 import {
+  type MeasureLabelMode,
   type OutlineRole,
   type SnapPoint,
   buildOriginUcsGizmo,
   buildToolWidthFillMesh,
+  createMeasureLabelSprite,
   disposeGroupChildren,
   extractSnapPoints,
   getMotionColor,
@@ -35,6 +37,7 @@ import {
   type ActiveSnapHover,
   type DroRefs,
   type HoverInfo,
+  type MeasurementStats,
   type NavMode,
   ViewportOverlays,
   type ZoomBox,
@@ -52,6 +55,10 @@ import {
   loadSavedPaneCameras,
   savePaneCamerasToStorage,
 } from "../utils/viewportCameras";
+import {
+  type AppPreferences,
+  getViewportBgPreset,
+} from "../types/preferences";
 import { TraceBar } from "./viewport/TraceBar";
 
 interface ToolpathViewportProps {
@@ -61,6 +68,7 @@ interface ToolpathViewportProps {
   boundingBox: BoundingBox;
   displayOptions: DisplayOptions;
   onUpdateDisplayOptions: (patch: Partial<DisplayOptions>) => void;
+  appPreferences: AppPreferences;
   activeSegmentIndex: number;
   onSelectSegmentIndex: (idx: number, keepPlaying?: boolean) => void;
   isPlaying: boolean;
@@ -76,7 +84,7 @@ interface ToolpathViewportProps {
   onBreakHit: (idx: number, reason: string) => void;
   isViewportMaximized: boolean;
   onToggleMaximizeViewport: () => void;
-  cameraCommand: { preset: CameraPreset | "fit" | "fitAll"; seq: number } | null;
+  cameraCommand: { preset: CameraPreset | "fit" | "fitAll" | "resetAll"; seq: number } | null;
 }
 
 interface PathBufferHandles {
@@ -96,6 +104,17 @@ interface PaneCameraSystem {
 }
 
 const PANE_FOV_DEG = 38;
+const MEASURE_LABEL_MODE_STORAGE_KEY = "tombo_gcoder_measure_label_mode_v1";
+
+function loadSavedMeasureLabelMode(): MeasureLabelMode {
+  try {
+    const raw = window.localStorage.getItem(MEASURE_LABEL_MODE_STORAGE_KEY);
+    if (raw === "delta" || raw === "length" || raw === "both") return raw;
+  } catch {
+    // ignore
+  }
+  return "delta";
+}
 
 export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   programSegments,
@@ -104,6 +123,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   boundingBox,
   displayOptions,
   onUpdateDisplayOptions,
+  appPreferences,
   activeSegmentIndex,
   onSelectSegmentIndex,
   isPlaying,
@@ -150,6 +170,20 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   const pathHandlesRef = useRef<PathBufferHandles | null>(null);
   const liveTimeTextRef = useRef<HTMLSpanElement | null>(null);
 
+  // シークバーの 60fps/120fps GPU合成アニメーション用 Refs（React再レンダリング負荷ゼロ）
+  const seekFillRef = useRef<HTMLDivElement | null>(null);
+  const seekKnobTrackRef = useRef<HTMLDivElement | null>(null);
+  const seekScrubRatioRef = useRef<number | null>(null);
+  const seekAnimRef = useRef({
+    currentRatio: 1,
+    targetRatio: 1,
+    isOverview: true,
+    hasData: false,
+    initialized: false,
+    lastAppliedRatio: -1,
+    lastAppliedVisible: false,
+  });
+
   // 実機CNC風 DRO の60fps直接更新用 DOM Refs（React再レンダリング負荷ゼロ）
   const droXRef = useRef<HTMLSpanElement | null>(null);
   const droYRef = useRef<HTMLSpanElement | null>(null);
@@ -174,12 +208,36 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 600 });
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const [measureHoverSeg, setMeasureHoverSeg] = useState<PathSegment | null>(null);
-  const [navMode, setNavMode] = useState<NavMode>("pan");
+  const [navMode, setNavMode] = useState<NavMode>(() => appPreferences.defaultNavMode);
   const [zoomBox, setZoomBox] = useState<ZoomBox | null>(null);
   const [measureMode, setMeasureMode] = useState<boolean>(false);
   const [measurePoints, setMeasurePoints] = useState<SnapPoint[]>([]);
-  const [measureAnchor, setMeasureAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [measureLabelMode, setMeasureLabelMode] = useState<MeasureLabelMode>(() =>
+    loadSavedMeasureLabelMode(),
+  );
   const [snapHover, setSnapHover] = useState<ActiveSnapHover | null>(null);
+
+  const handleChangeMeasureLabelMode = (mode: MeasureLabelMode) => {
+    setMeasureLabelMode(mode);
+    try {
+      window.localStorage.setItem(MEASURE_LABEL_MODE_STORAGE_KEY, mode);
+    } catch {
+      // ignore
+    }
+  };
+
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const appPrefsRef = useRef<AppPreferences>(appPreferences);
+  appPrefsRef.current = appPreferences;
+
+  // 設定画面で「左ドラッグの既定操作」が変更されたら即座に反映（窓ズーム中は維持）
+  const prevDefaultNavRef = useRef(appPreferences.defaultNavMode);
+  useEffect(() => {
+    if (prevDefaultNavRef.current !== appPreferences.defaultNavMode) {
+      prevDefaultNavRef.current = appPreferences.defaultNavMode;
+      setNavMode((cur) => (cur === "windowZoom" ? cur : appPreferences.defaultNavMode));
+    }
+  }, [appPreferences.defaultNavMode]);
 
   const hasAutoFittedRef = useRef(false);
   const lastMiddleClickRef = useRef<Record<ViewPaneId, number>>({
@@ -264,14 +322,37 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   const snapPointsRef = useRef<SnapPoint[]>([]);
   snapPointsRef.current = snapPoints;
 
+  /** シークバーの進捗バーとプレイヘッドを GPU transform で直接更新 */
+  const applySeekBarDom = (ratio: number, showFill: boolean) => {
+    const clamped = Math.max(0, Math.min(1, ratio));
+    const fillEl = seekFillRef.current;
+    if (fillEl) {
+      fillEl.style.transform = `scaleX(${clamped.toFixed(5)})`;
+      fillEl.style.opacity = showFill ? "1" : "0";
+    }
+    const knobEl = seekKnobTrackRef.current;
+    if (knobEl) {
+      knobEl.style.transform = `translate3d(${(clamped * 100).toFixed(4)}%, 0, 0)`;
+    }
+  };
+
   /** O(1) GPU setDrawRange + 3D工具座標更新（step=0 は加工終了後の全軌道表示、1..N は各ブロック） */
   const applyVisualFrame = (step: number, progress: number, displayTimeSec: number) => {
     const segs = compSegsRef.current;
     const handles = pathHandlesRef.current;
     const toolGroup = toolGroupRef.current;
     const tipLine = activeTipLineRef.current;
+    const sa = seekAnimRef.current;
 
     if (segs.length === 0) {
+      sa.hasData = false;
+      sa.isOverview = true;
+      sa.initialized = false;
+      sa.targetRatio = 0;
+      sa.currentRatio = 0;
+      sa.lastAppliedRatio = -1;
+      sa.lastAppliedVisible = false;
+      applySeekBarDom(0, false);
       if (liveTimeTextRef.current) liveTimeTextRef.current.textContent = formatDuration(0);
       if (toolGroup) toolGroup.visible = false;
       if (tipLine) tipLine.visible = false;
@@ -280,6 +361,16 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
     // step === 0: 加工終了後（全軌道表示・工具非表示で全体見やすく）
     if (step <= 0) {
+      sa.hasData = true;
+      sa.isOverview = true;
+      sa.targetRatio = 1;
+      if (!sa.initialized) {
+        sa.currentRatio = 1;
+        sa.initialized = true;
+        sa.lastAppliedRatio = 1;
+        sa.lastAppliedVisible = false;
+        applySeekBarDom(1, false);
+      }
       const lastIdx = segs.length - 1;
       const lastSeg = segs[lastIdx];
       if (liveTimeTextRef.current) {
@@ -308,6 +399,20 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         droMotionRef.current.textContent = "完了";
       }
       return;
+    }
+
+    const continuousRatio = Math.max(0, Math.min(1, (step - 1 + progress) / segs.length));
+    const wasOverview = sa.isOverview;
+    sa.hasData = true;
+    sa.isOverview = false;
+    sa.targetRatio = continuousRatio;
+    // 初回描画時や全景から再生開始した瞬間は逆走させず即座に開始位置へ合わせる
+    if (!sa.initialized || (wasOverview && isPlayingRef.current)) {
+      sa.currentRatio = continuousRatio;
+      sa.initialized = true;
+      sa.lastAppliedRatio = continuousRatio;
+      sa.lastAppliedVisible = true;
+      applySeekBarDom(continuousRatio, true);
     }
 
     if (liveTimeTextRef.current) {
@@ -380,7 +485,10 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
   useEffect(() => {
     const segs = compensatedSegments;
-    if (segs.length === 0) return;
+    if (segs.length === 0) {
+      applyVisualFrame(0, 1.0, 0);
+      return;
+    }
     const step = Math.max(0, Math.min(segs.length, activeSegmentIndex));
     if (isPlayingRef.current && simRef.current.lastReportedIdx === step) return;
 
@@ -496,7 +604,11 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   };
 
   /** ツールバー・ショートカットからの視点コマンドを現在アクティブなペインへ適用 */
-  const applyCameraPreset = (preset: CameraPreset | "fit" | "fitAll") => {
+  const applyCameraPreset = (preset: CameraPreset | "fit" | "fitAll" | "resetAll") => {
+    if (preset === "resetAll") {
+      resetAllViewsToDefault();
+      return;
+    }
     if (preset === "fitAll") {
       // 全4ペインをそれぞれ記憶済みの角度（グリグリ自由角度含む）のまま全体フィット
       for (const paneId of ALL_PANE_IDS) {
@@ -577,7 +689,6 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         setMeasureMode((prev) => {
           if (prev) {
             setMeasurePoints([]);
-            setMeasureAnchor(null);
             setSnapHover(null);
             setMeasureHoverSeg(null);
           } else {
@@ -588,10 +699,15 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         return;
       }
 
+      if (measureMode && e.key === "Backspace") {
+        e.preventDefault();
+        setMeasurePoints((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
+        return;
+      }
+
       if (e.key !== "Escape") return;
       if (measureMode) {
         setMeasurePoints([]);
-        setMeasureAnchor(null);
         setMeasureMode(false);
         setSnapHover(null);
         setMeasureHoverSeg(null);
@@ -617,6 +733,37 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     }
   }, [navMode]);
 
+  // アプリ設定の 3D 操作パラメータ（慣性・感度・カーソル基準ズーム等）を全4ペインへリアルタイム反映
+  useEffect(() => {
+    const systems = paneSystemsRef.current;
+    if (!systems) return;
+    for (const id of ALL_PANE_IDS) {
+      const ctrl = systems[id].controls;
+      ctrl.enableDamping = appPreferences.enableCameraInertia;
+      ctrl.dampingFactor = appPreferences.cameraDamping;
+      ctrl.zoomSpeed = appPreferences.zoomSpeed;
+      ctrl.rotateSpeed = appPreferences.rotateSpeed;
+      ctrl.panSpeed = appPreferences.panSpeed;
+      ctrl.zoomToCursor = appPreferences.zoomToCursor;
+    }
+  }, [
+    appPreferences.enableCameraInertia,
+    appPreferences.cameraDamping,
+    appPreferences.zoomSpeed,
+    appPreferences.rotateSpeed,
+    appPreferences.panSpeed,
+    appPreferences.zoomToCursor,
+  ]);
+
+  // 高解像度レンダリング (HiDPI / Retina) 設定をリアルタイム反映
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const container = containerRef.current;
+    if (!renderer || !container) return;
+    renderer.setPixelRatio(appPreferences.highDpi ? Math.min(window.devicePixelRatio, 2) : 1);
+    renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
+  }, [appPreferences.highDpi]);
+
   // 1. Three.js 初期化 & 4ペイン独立カメラ・OrbitControls & 60fps シミュレーションループ
   useEffect(() => {
     const container = containerRef.current;
@@ -631,9 +778,24 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       powerPreference: "high-performance",
     });
     renderer.setClearColor(0x000000, 0);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(
+      appPrefsRef.current.highDpi ? Math.min(window.devicePixelRatio, 2) : 1,
+    );
     renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
     mountEl.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
+
+    // 各ペインのホイールスクロール慣性バッファ（rAF で滑らかに減衰適用）
+    const wheelInertia: Record<
+      ViewPaneId,
+      { pendingDeltaY: number; clientX: number; clientY: number }
+    > = {
+      main: { pendingDeltaY: 0, clientX: 0, clientY: 0 },
+      sub1: { pendingDeltaY: 0, clientX: 0, clientY: 0 },
+      sub2: { pendingDeltaY: 0, clientX: 0, clientY: 0 },
+      sub3: { pendingDeltaY: 0, clientX: 0, clientY: 0 },
+    };
+    let isDispatchingWheel = false;
 
     const systems = {} as Record<ViewPaneId, PaneCameraSystem>;
     const cleanups: Array<() => void> = [];
@@ -652,14 +814,15 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       cam.up.set(0, 0, 1);
       cam.position.set(50 + initDir.x * 260, 40 + initDir.y * 260, initDir.z * 260);
 
+      const initPrefs = appPrefsRef.current;
       const ctrl = new OrbitControls(cam, paneEl);
-      ctrl.enableDamping = true;
-      ctrl.dampingFactor = 0.1;
+      ctrl.enableDamping = initPrefs.enableCameraInertia;
+      ctrl.dampingFactor = initPrefs.cameraDamping;
       ctrl.screenSpacePanning = true;
-      ctrl.zoomToCursor = true;
-      ctrl.zoomSpeed = 1.15;
-      ctrl.panSpeed = 1.0;
-      ctrl.rotateSpeed = 0.85;
+      ctrl.zoomToCursor = initPrefs.zoomToCursor;
+      ctrl.zoomSpeed = initPrefs.zoomSpeed;
+      ctrl.panSpeed = initPrefs.panSpeed;
+      ctrl.rotateSpeed = initPrefs.rotateSpeed;
       ctrl.mouseButtons = {
         LEFT:
           navModeRef.current === "windowZoom"
@@ -721,8 +884,54 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           }
         }
       };
+      const onPaneWheelCapture = (ev: WheelEvent) => {
+        if (isDispatchingWheel) return;
+        const p = appPrefsRef.current;
+        // deltaMode 正規化（行・ページ単位ホイールでも一貫したズーム量へ）
+        let dy = ev.deltaY;
+        if (ev.deltaMode === 1) dy *= 32;
+        else if (ev.deltaMode === 2) dy *= 120;
+        if (Math.abs(dy) < 1e-4) return;
+
+        const signedDy = p.invertZoom ? -dy : dy;
+
+        if (!p.enableZoomInertia) {
+          if (!p.invertZoom) return;
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          isDispatchingWheel = true;
+          try {
+            paneEl.dispatchEvent(
+              new WheelEvent("wheel", {
+                deltaY: signedDy,
+                deltaMode: 0,
+                clientX: ev.clientX,
+                clientY: ev.clientY,
+                ctrlKey: ev.ctrlKey,
+                shiftKey: ev.shiftKey,
+                altKey: ev.altKey,
+                metaKey: ev.metaKey,
+                bubbles: false,
+                cancelable: true,
+              }),
+            );
+          } finally {
+            isDispatchingWheel = false;
+          }
+          return;
+        }
+
+        // スクロール慣性ON：入力デルタを蓄積して 60fps/120fps で滑らかに減衰ズーム
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        const st = wheelInertia[paneId];
+        st.pendingDeltaY = Math.max(-1800, Math.min(1800, st.pendingDeltaY + signedDy));
+        st.clientX = ev.clientX;
+        st.clientY = ev.clientY;
+      };
       const onContextMenu = (ev: MouseEvent) => ev.preventDefault();
       paneEl.addEventListener("mousedown", onPaneMouseDownCapture, { capture: true });
+      paneEl.addEventListener("wheel", onPaneWheelCapture, { capture: true, passive: false });
       paneEl.addEventListener("contextmenu", onContextMenu);
 
       systems[paneId] = { camera: cam, controls: ctrl };
@@ -730,6 +939,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         if (saveTimer !== null) window.clearTimeout(saveTimer);
         ctrl.removeEventListener("end", onControlEnd);
         paneEl.removeEventListener("mousedown", onPaneMouseDownCapture, { capture: true });
+        paneEl.removeEventListener("wheel", onPaneWheelCapture, { capture: true });
         paneEl.removeEventListener("contextmenu", onContextMenu);
         ctrl.dispose();
       });
@@ -877,6 +1087,70 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         }
       }
 
+      // シークバーの 60fps/120fps スムーズ補間（ドラッグ追従・再生中補間・ジャンプ減速イージング）
+      const sa = seekAnimRef.current;
+      if (sa.hasData) {
+        const scrubRatio = seekScrubRatioRef.current;
+        const isScrub = scrubRatio !== null;
+        const effectiveTarget = isScrub ? scrubRatio : sa.targetRatio;
+        const showFill = !sa.isOverview || isScrub;
+        const diff = effectiveTarget - sa.currentRatio;
+
+        if ((!appPrefsRef.current.smoothSeekBar && !isScrub) || Math.abs(diff) < 0.00015) {
+          sa.currentRatio = effectiveTarget;
+        } else {
+          // ドラッグ中は指先に吸い付く高応答、再生中は速度ムラを吸収、クリック・工具ジャンプは滑らかな減速カーブ
+          const sharpness = isScrub ? 45 : isPlayingRef.current ? 30 : 18;
+          const alpha = 1 - Math.exp(-sharpness * dt);
+          sa.currentRatio += diff * alpha;
+        }
+
+        if (
+          Math.abs(sa.currentRatio - sa.lastAppliedRatio) > 0.00005 ||
+          sa.lastAppliedVisible !== showFill
+        ) {
+          sa.lastAppliedRatio = sa.currentRatio;
+          sa.lastAppliedVisible = showFill;
+          applySeekBarDom(sa.currentRatio, showFill);
+        }
+      }
+
+      // 3D ビューポートのホイールスクロール慣性（各ペインの蓄積デルタを滑らかに減衰ズーム）
+      const curPrefs = appPrefsRef.current;
+      if (curPrefs.enableZoomInertia) {
+        const zoomSharpness = Math.max(4, Math.min(36, curPrefs.zoomDamping * 120));
+        const zoomFactor = 1 - Math.exp(-zoomSharpness * dt);
+        for (const id of ALL_PANE_IDS) {
+          const st = wheelInertia[id];
+          if (Math.abs(st.pendingDeltaY) < 0.25) {
+            st.pendingDeltaY = 0;
+            continue;
+          }
+          const stepDy = st.pendingDeltaY * zoomFactor;
+          st.pendingDeltaY -= stepDy;
+          const paneEl = paneDivRefs.current[id] ?? container;
+          isDispatchingWheel = true;
+          try {
+            paneEl.dispatchEvent(
+              new WheelEvent("wheel", {
+                deltaY: stepDy,
+                deltaMode: 0,
+                clientX: st.clientX,
+                clientY: st.clientY,
+                bubbles: false,
+                cancelable: true,
+              }),
+            );
+          } finally {
+            isDispatchingWheel = false;
+          }
+        }
+      } else {
+        for (const id of ALL_PANE_IDS) {
+          wheelInertia[id].pendingDeltaY = 0;
+        }
+      }
+
       const w = container.clientWidth;
       const h = Math.max(1, container.clientHeight);
       const layout = viewLayoutRef.current;
@@ -916,6 +1190,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       ro.disconnect();
       for (const fn of cleanups) fn();
       paneSystemsRef.current = null;
+      rendererRef.current = null;
       tipGeo.dispose();
       tipMat.dispose();
       renderer.dispose();
@@ -1228,11 +1503,118 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayOptions.traceClipFuture, displayOptions.showToolModel]);
 
+  /** 円弧中心スナップ（ホバー中／確定後）に対応する円弧本体・十字クロス・半径ガイド破線を描画 */
+  const addArcCenterOverlay = (
+    targetGroup: THREE.Group,
+    centerPos: Point3,
+    arcSegments: PathSegment[],
+    colorHex: number,
+    showToolWidth: boolean,
+    baseOrder: number,
+  ) => {
+    const validSegs = arcSegments.filter((s) => s.points.length >= 2);
+    if (validSegs.length === 0) return;
+
+    for (const seg of validSegs) {
+      const pts = seg.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+      const arcLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: colorHex, depthTest: false }),
+      );
+      arcLine.renderOrder = baseOrder;
+      targetGroup.add(arcLine);
+    }
+
+    if (showToolWidth) {
+      const outlineHighlight = buildToolWidthFillMesh(validSegs, false, {
+        overrideColor: colorHex,
+        opacity: 0.62,
+        depthTest: false,
+      });
+      if (outlineHighlight) {
+        outlineHighlight.renderOrder = baseOrder - 1;
+        targetGroup.add(outlineHighlight);
+      }
+    }
+
+    const cVec = new THREE.Vector3(centerPos.x, centerPos.y, centerPos.z);
+    const crossPts = [
+      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(0, -1, 0),
+      new THREE.Vector3(0, 1, 0),
+    ];
+    const crossLines = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(crossPts),
+      new THREE.LineBasicMaterial({ color: colorHex, depthTest: false }),
+    );
+    crossLines.position.copy(cVec);
+    crossLines.userData.screenPx = 10.5;
+    crossLines.renderOrder = baseOrder + 1;
+
+    // 中心から円弧への半径ガイド破線（代表円弧の始点・終点、全周円なら始点＋中点へ引く）
+    const primary = validSegs[0];
+    const rLen = Math.max(
+      1,
+      Math.hypot(
+        primary.start.x - centerPos.x,
+        primary.start.y - centerPos.y,
+        primary.start.z - centerPos.z,
+      ),
+    );
+    const isClosedSingle =
+      Math.hypot(
+        primary.start.x - primary.end.x,
+        primary.start.y - primary.end.y,
+        primary.start.z - primary.end.z,
+      ) < 1e-3;
+    const secondRef = isClosedSingle ? samplePolylineAt(primary.points, 0.5).pos : primary.end;
+    const guidePts = [
+      cVec,
+      new THREE.Vector3(primary.start.x, primary.start.y, primary.start.z),
+      cVec,
+      new THREE.Vector3(secondRef.x, secondRef.y, secondRef.z),
+    ];
+    const guideLines = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(guidePts),
+      new THREE.LineDashedMaterial({
+        color: colorHex,
+        dashSize: Math.max(0.8, rLen * 0.08),
+        gapSize: Math.max(0.6, rLen * 0.06),
+        transparent: true,
+        opacity: 0.72,
+        depthTest: false,
+      }),
+    );
+    guideLines.computeLineDistances();
+    guideLines.renderOrder = baseOrder - 1;
+
+    targetGroup.add(crossLines, guideLines);
+  };
+
   // 4. マウスオーバー中パス（通常＆計測モード共通）のハイライト描画（ボッチは画面相対サイズ）
   useEffect(() => {
     const hg = hoverGroupRef.current;
     if (!hg) return;
     disposeGroupChildren(hg);
+
+    // 計測モードで「円弧中心」にスナップしているときは、その中心に属する円弧全体（分割円弧含む）を緑で明瞭にハイライト
+    if (
+      measureMode &&
+      snapHover?.snap.kind === "center" &&
+      snapHover.snap.sourceSegments &&
+      snapHover.snap.sourceSegments.length > 0
+    ) {
+      addArcCenterOverlay(
+        hg,
+        snapHover.snap.pos,
+        snapHover.snap.sourceSegments,
+        0x4ade80,
+        displayOptions.showToolWidthFill,
+        16,
+      );
+      return;
+    }
 
     const seg = measureMode ? measureHoverSeg : hoverInfo?.segment;
     if (!seg || seg.points.length < 2) return;
@@ -1368,7 +1750,14 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
       hg.add(crossLines, guideLines);
     }
-  }, [hoverInfo?.segment, hoverInfo?.hitRole, measureHoverSeg, measureMode, displayOptions.showToolWidthFill]);
+  }, [
+    hoverInfo?.segment,
+    hoverInfo?.hitRole,
+    measureHoverSeg,
+    snapHover,
+    measureMode,
+    displayOptions.showToolWidthFill,
+  ]);
 
   // 5. スナップ計測3Dオーバーレイ（全ボッチを画面ピクセル基準の相対サイズに統一）
   useEffect(() => {
@@ -1399,21 +1788,48 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       addRelMarker(snapHover.snap.pos, color, 4.8);
     }
 
-    for (const mp of measurePoints) addRelMarker(mp.pos, 0xf97316, 5.2);
+    // 確定済みの計測点が「円弧中心」の場合、どの円弧の中心を取ったか分かるよう対象円弧をオレンジでハイライト維持
+    for (const mp of measurePoints) {
+      if (mp.kind === "center" && mp.sourceSegments && mp.sourceSegments.length > 0) {
+        addArcCenterOverlay(
+          mg,
+          mp.pos,
+          mp.sourceSegments,
+          0xfb923c,
+          displayOptions.showToolWidthFill,
+          18,
+        );
+      }
+      addRelMarker(mp.pos, 0xf97316, 5.2);
+    }
 
-    if (measurePoints.length === 2) {
-      const [p0, p1] = [measurePoints[0].pos, measurePoints[1].pos];
-      const line = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(p0.x, p0.y, p0.z),
-          new THREE.Vector3(p1.x, p1.y, p1.z),
-        ]),
+    // 確定済みチェーンの各線分（P[i]→P[i+1]）と、中点に浮かぶ長さラベルを描画
+    if (measurePoints.length >= 2) {
+      const chainPts = measurePoints.map((mp) => new THREE.Vector3(mp.pos.x, mp.pos.y, mp.pos.z));
+      const chainLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(chainPts),
         new THREE.LineBasicMaterial({ color: 0xf97316, depthTest: false }),
       );
-      line.renderOrder = 19;
-      mg.add(line);
-    } else if (measurePoints.length === 1 && snapHover && measureMode) {
-      const [p0, p1] = [measurePoints[0].pos, snapHover.snap.pos];
+      chainLine.renderOrder = 19;
+      mg.add(chainLine);
+
+      for (let i = 0; i < measurePoints.length - 1; i++) {
+        const a = measurePoints[i].pos;
+        const b = measurePoints[i + 1].pos;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dz = b.z - a.z;
+        const dist3d = Math.hypot(dx, dy, dz);
+        const label = createMeasureLabelSprite({ dx, dy, dz, dist3d }, measureLabelMode);
+        label.position.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5);
+        mg.add(label);
+      }
+    }
+
+    // 最後の確定点から現在のホバー点へのライブプレビュー破線
+    if (measurePoints.length >= 1 && snapHover && measureMode) {
+      const p0 = measurePoints[measurePoints.length - 1].pos;
+      const p1 = snapHover.snap.pos;
       const segDist = Math.max(1, Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z));
       const line = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([
@@ -1431,7 +1847,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       line.renderOrder = 19;
       mg.add(line);
     }
-  }, [measurePoints, snapHover, measureMode]);
+  }, [measurePoints, snapHover, measureMode, measureLabelMode, displayOptions.showToolWidthFill]);
 
   // ピッキングヘルパー（現在マウス下のペインID・カメラ・矩形を解決）
   const resolveActiveViewport = (clientX: number, clientY: number) => {
@@ -1582,6 +1998,19 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         }
       }
       if (localBest) {
+        // 円弧中心スナップ時は、同一中心を共有する分割円弧すべてを束ねた sourceSegments を引き当てる
+        if (localBest.kind === "center") {
+          const matchedCenter = snapPointsRef.current.find(
+            (sp) =>
+              sp.kind === "center" &&
+              Math.abs(sp.pos.x - localBest!.pos.x) < 1e-3 &&
+              Math.abs(sp.pos.y - localBest!.pos.y) < 1e-3 &&
+              Math.abs(sp.pos.z - localBest!.pos.z) < 1e-3,
+          );
+          if (matchedCenter?.sourceSegments?.length) {
+            localBest = matchedCenter;
+          }
+        }
         return {
           hoverSeg: segHit.segment,
           snap: { snap: localBest, x: vp.mx, y: vp.my },
@@ -1605,7 +2034,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     }
     if (globalBest) {
       return {
-        hoverSeg: segHit?.segment ?? null,
+        hoverSeg: globalBest.sourceSegments?.[0] ?? segHit?.segment ?? null,
         snap: { snap: globalBest, x: vp.mx, y: vp.my },
       };
     }
@@ -1685,19 +2114,24 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       const res = pickMeasureTargetAt(e.clientX, e.clientY);
       if (res.snap) {
         const pickedSnap = res.snap.snap;
-        const clickPos = { x: res.snap.x, y: res.snap.y };
         setMeasurePoints((prev) => {
-          if (prev.length === 1) {
-            setMeasureAnchor(clickPos);
-            return [...prev, pickedSnap];
+          // 直前の点と同一座標を誤連打した場合は無視
+          const last = prev[prev.length - 1];
+          if (
+            last &&
+            Math.hypot(
+              pickedSnap.pos.x - last.pos.x,
+              pickedSnap.pos.y - last.pos.y,
+              pickedSnap.pos.z - last.pos.z,
+            ) < 1e-4
+          ) {
+            return prev;
           }
-          setMeasureAnchor(null);
-          return [pickedSnap];
+          return [...prev, pickedSnap];
         });
       } else {
-        // 軌道・スナップ点以外の余白をクリックしたら選択中の計測点を解除
+        // 軌道・スナップ点以外の余白をクリックしたら計測チェーンをクリア
         setMeasurePoints([]);
-        setMeasureAnchor(null);
       }
       return;
     }
@@ -1708,19 +2142,57 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     }
   };
 
-  const measurementStats = useMemo(() => {
+  const measurementStats = useMemo<MeasurementStats | null>(() => {
     if (measurePoints.length < 2) return null;
-    const [a, b] = [measurePoints[0].pos, measurePoints[1].pos];
-    const [dx, dy, dz] = [b.x - a.x, b.y - a.y, b.z - a.z];
+    const segments = [];
+    let totalLength = 0;
+    for (let i = 0; i < measurePoints.length - 1; i++) {
+      const a = measurePoints[i].pos;
+      const b = measurePoints[i + 1].pos;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dz = b.z - a.z;
+      const dist3d = Math.hypot(dx, dy, dz);
+      totalLength += dist3d;
+      segments.push({
+        index: i + 1,
+        a,
+        b,
+        dx,
+        dy,
+        dz,
+        dist3d,
+        distXY: Math.hypot(dx, dy),
+        angleDeg: (Math.atan2(dy, dx) * 180) / Math.PI,
+      });
+    }
+
+    const first = measurePoints[0].pos;
+    const last = measurePoints[measurePoints.length - 1].pos;
+    const directDist3d = Math.hypot(last.x - first.x, last.y - first.y, last.z - first.z);
+
+    // 3点以上のとき、直前の頂点での折れ角（内角 0°〜180°）を計算
+    let lastCornerAngleDeg: number | null = null;
+    if (measurePoints.length >= 3) {
+      const pA = measurePoints[measurePoints.length - 3].pos;
+      const pB = measurePoints[measurePoints.length - 2].pos;
+      const pC = measurePoints[measurePoints.length - 1].pos;
+      const u = [pA.x - pB.x, pA.y - pB.y, pA.z - pB.z];
+      const v = [pC.x - pB.x, pC.y - pB.y, pC.z - pB.z];
+      const lu = Math.hypot(u[0], u[1], u[2]);
+      const lv = Math.hypot(v[0], v[1], v[2]);
+      if (lu > 1e-6 && lv > 1e-6) {
+        const cos = Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (lu * lv)));
+        lastCornerAngleDeg = (Math.acos(cos) * 180) / Math.PI;
+      }
+    }
+
     return {
-      a,
-      b,
-      dx,
-      dy,
-      dz,
-      dist3d: Math.hypot(dx, dy, dz),
-      distXY: Math.hypot(dx, dy),
-      angleDeg: (Math.atan2(dy, dx) * 180) / Math.PI,
+      segments,
+      lastSegment: segments[segments.length - 1],
+      totalLength,
+      directDist3d,
+      lastCornerAngleDeg,
     };
   }, [measurePoints]);
 
@@ -1752,14 +2224,15 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     return { left: 0, top: "32%", width: "100%", height: "68%" };
   };
 
+  const bgPreset = getViewportBgPreset(appPreferences.viewportBg);
+
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full overflow-hidden"
+      className="relative h-full w-full overflow-hidden transition-colors duration-200"
       style={{
-        backgroundColor: "#141519",
-        backgroundImage:
-          "radial-gradient(circle at 22% 18%, rgba(56, 189, 248, 0.09), transparent 46%), radial-gradient(circle at 82% 80%, rgba(14, 165, 233, 0.065), transparent 44%)",
+        backgroundColor: bgPreset.backgroundColor,
+        backgroundImage: bgPreset.backgroundImage,
       }}
     >
       {/* WebGL キャンバス本体（描画専用） */}
@@ -1807,7 +2280,6 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         onSelectNavMode={(mode) => {
           setMeasureMode(false);
           setMeasurePoints([]);
-          setMeasureAnchor(null);
           setMeasureHoverSeg(null);
           setSnapHover(null);
           setNavMode(mode);
@@ -1817,7 +2289,6 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           setMeasureMode((v) => {
             if (v) {
               setMeasurePoints([]);
-              setMeasureAnchor(null);
               setMeasureHoverSeg(null);
               setSnapHover(null);
             }
@@ -1825,10 +2296,11 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           })
         }
         measurePoints={measurePoints}
-        measureAnchor={measureAnchor}
+        measureLabelMode={measureLabelMode}
+        onChangeMeasureLabelMode={handleChangeMeasureLabelMode}
+        onUndoMeasurePoint={() => setMeasurePoints((prev) => prev.slice(0, -1))}
         onClearMeasurePoints={() => {
           setMeasurePoints([]);
-          setMeasureAnchor(null);
         }}
         measurementStats={measurementStats}
         snapHover={snapHover}
@@ -1842,6 +2314,9 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       />
 
       <TraceBar
+        segments={compensatedSegments}
+        breakpoints={breakpoints}
+        diagnostics={diagnostics}
         totalSteps={compensatedSegments.length}
         activeSegmentIndex={activeSegmentIndex}
         currentSegment={
@@ -1854,6 +2329,9 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         skipToolChangeTime={skipToolChangeTime}
         breakReason={breakReason}
         liveTimeTextRef={liveTimeTextRef}
+        seekFillRef={seekFillRef}
+        seekKnobTrackRef={seekKnobTrackRef}
+        seekScrubRatioRef={seekScrubRatioRef}
         onSelectSegmentIndex={onSelectSegmentIndex}
         onTogglePlay={onTogglePlay}
         onChangePlaybackSpeed={onChangePlaybackSpeed}

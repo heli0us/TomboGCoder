@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Bug, Layers, Search, Settings, Wand2 } from "lucide-react";
+import { Bug, Cpu, Layers, Search, Settings, Wand2 } from "lucide-react";
 import { NcEditor, type EditorSelectionInfo, type NcEditorHandle } from "./components/NcEditor";
 import { ToolpathViewport } from "./components/ToolpathViewport";
 import { Sidebar, type SidebarTab } from "./components/Sidebar";
@@ -13,6 +13,7 @@ import {
   UnsavedChangesModal,
 } from "./components/FileActionModals";
 import { HelpModal } from "./components/HelpModals";
+import { SettingsModal } from "./components/SettingsModal";
 import { UpdateModal, type UpdateModalState } from "./components/UpdateModal";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import {
@@ -39,6 +40,7 @@ import { buildFilteredParseResult } from "./utils/filterResult";
 import { applyReplaceRulesToText, parseImportedReplaceBatches } from "./utils/replaceEngine";
 import {
   ACTIVE_MACHINE_ID_STORAGE_KEY,
+  APP_PREFERENCES_STORAGE_KEY,
   AUTO_BREAK_STORAGE_KEY,
   DISPLAY_OPTIONS_STORAGE_KEY,
   EDITOR_FONT_SIZE_STORAGE_KEY,
@@ -53,6 +55,7 @@ import {
   UI_LAYOUT_STORAGE_KEY,
   cloneMachineConfig,
   loadSavedActiveMachineId,
+  loadSavedAppPreferences,
   loadSavedAutoBreak,
   loadSavedDisplayOptions,
   loadSavedMachineProfiles,
@@ -65,6 +68,8 @@ import {
   prepareInsertNcCode,
   sanitizeFileName,
 } from "./utils/appStorage";
+import { type AppPreferences, DEFAULT_APP_PREFERENCES } from "./types/preferences";
+import { savePaneCamerasToStorage, defaultSavedPaneCameras } from "./utils/viewportCameras";
 import {
   BUILTIN_MACHINE_PROFILES,
   type AutoBreakConfig,
@@ -101,6 +106,10 @@ export function App() {
     [],
   );
   const [helpModal, setHelpModal] = useState<null | "shortcuts" | "about">(null);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [appPreferences, setAppPreferences] = useState<AppPreferences>(() =>
+    loadSavedAppPreferences(),
+  );
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateModalState>("idle");
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
@@ -110,10 +119,27 @@ export function App() {
   const [source, setSource] = useState<string>("");
   const [filePath, setFilePath] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>("");
-  const [encoding, setEncoding] = useState<string>("UTF-8");
+  const [encoding, setEncoding] = useState<string>(() => appPreferences.defaultEncoding);
   const [isDirty, setIsDirty] = useState<boolean>(false);
-  const [watchExternal, setWatchExternal] = useState<boolean>(true);
+  const [watchExternal, setWatchExternal] = useState<boolean>(
+    () => appPreferences.defaultWatchExternal,
+  );
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(APP_PREFERENCES_STORAGE_KEY, JSON.stringify(appPreferences));
+    } catch {
+      // ignore
+    }
+  }, [appPreferences]);
+
+  const handleUpdateAppPreferences = useCallback((patch: Partial<AppPreferences>) => {
+    setAppPreferences((prev) => ({ ...prev, ...patch }));
+    if (typeof patch.defaultWatchExternal === "boolean") {
+      setWatchExternal(patch.defaultWatchExternal);
+    }
+  }, []);
 
   const hasDocumentRef = useRef<boolean>(false);
   hasDocumentRef.current = hasDocument;
@@ -335,7 +361,7 @@ export function App() {
     }
   }, []);
   const [cameraCommand, setCameraCommand] = useState<{
-    preset: CameraPreset | "fit" | "fitAll";
+    preset: CameraPreset | "fit" | "fitAll" | "resetAll";
     seq: number;
   } | null>(null);
 
@@ -630,14 +656,14 @@ export function App() {
       setSource(NEW_NC_TEMPLATE);
       setFilePath(null);
       setFileName("untitled.nc");
-      setEncoding("UTF-8");
+      setEncoding(appPreferences.defaultEncoding);
       setIsDirty(false);
       setActiveSegmentIndex(0);
       setEditorOpen(true);
       pendingAutoFitRef.current = true;
       showToast("新規NCプログラムを作成しました");
     });
-  }, [confirmIfDirty, showToast]);
+  }, [confirmIfDirty, showToast, appPreferences.defaultEncoding]);
 
   const handleCloseDocument = useCallback(() => {
     if (!hasDocumentRef.current) return;
@@ -1305,7 +1331,7 @@ export function App() {
 
   // デスクトップ起動3.5秒後にバックグラウンドで新バージョンを自動チェック（失敗時は静かに無視）
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || !appPreferences.autoCheckUpdate) return;
     const timer = window.setTimeout(() => {
       void handleCheckForUpdates(true);
     }, 3500);
@@ -1341,6 +1367,10 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
         if (helpModal) {
           setHelpModal(null);
           return;
@@ -1355,6 +1385,11 @@ export function App() {
         }
       }
       const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+        return;
+      }
       if (mod && e.key.toLowerCase() === "n") {
         e.preventDefault();
         handleNewFile();
@@ -1431,6 +1466,7 @@ export function App() {
     handleCloseDocument,
     handleTogglePlay,
     effectiveResult,
+    settingsOpen,
     helpModal,
     unsavedPrompt,
     pendingDrop,
@@ -1530,6 +1566,7 @@ export function App() {
         onToggleWatchExternal={() => setWatchExternal((v) => !v)}
         onExportCsv={handleExportCsv}
         onExportHtml={handleExportHtml}
+        onOpenSettings={() => setSettingsOpen(true)}
         onQuitApp={handleQuitApp}
         onEditUndo={() => {
           setEditorOpen(true);
@@ -1624,7 +1661,7 @@ export function App() {
           {(
             [
               ["filter", Layers, "表示フィルタ・透過ストック・Zスライス (Cmd/Ctrl+B)"],
-              ["machine", Settings, "マシン設定 (工具マガジン・径補正・仕様・Sim置換)"],
+              ["machine", Cpu, "マシン設定 (工具マガジン・径補正・仕様・Sim置換)"],
               ["edit", Wand2, "正規表現置換ルール & 定型文入力"],
               ["debug", Bug, "ブレイクポイント & 自動停止条件"],
             ] as const
@@ -1649,6 +1686,20 @@ export function App() {
               </button>
             );
           })}
+
+          {/* 最下部：アプリ環境設定ボタン (VS Code 標準配置) */}
+          <button
+            onClick={() => setSettingsOpen(true)}
+            title={`環境設定 (${isMac ? "⌘," : "Ctrl+,"})`}
+            className={`mt-auto relative w-12 h-11 flex items-center justify-center transition-colors ${
+              settingsOpen ? "text-[#38bdf8]" : "text-[#7d7d7d] hover:text-[#e2e8f0]"
+            }`}
+          >
+            {settingsOpen && (
+              <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 bg-[#38bdf8]" />
+            )}
+            <Settings className="w-5 h-5" />
+          </button>
         </aside>
 
         {/* 左サイドバー + リサイズハンドル */}
@@ -1778,6 +1829,8 @@ export function App() {
                       ref={ncEditorRef}
                       value={source}
                       fontSize={editorFontSize}
+                      wordWrap={appPreferences.editorWordWrap}
+                      followTrace={appPreferences.editorFollowTrace}
                       onChange={(val) => {
                         setSource(val);
                         setIsDirty(true);
@@ -1820,6 +1873,7 @@ export function App() {
                 onUpdateDisplayOptions={(patch) =>
                   setDisplayOptions((prev) => ({ ...prev, ...patch }))
                 }
+                appPreferences={appPreferences}
                 activeSegmentIndex={activeSegmentIndex}
                 onSelectSegmentIndex={(idx, keepPlaying) => {
                   if (!keepPlaying) {
@@ -1935,6 +1989,44 @@ export function App() {
       {helpModal && (
         <HelpModal mode={helpModal} isMac={isMac} onClose={() => setHelpModal(null)} />
       )}
+      <SettingsModal
+        open={settingsOpen}
+        isMac={isMac}
+        preferences={appPreferences}
+        onUpdatePreferences={handleUpdateAppPreferences}
+        onResetPreferences={() => {
+          setAppPreferences({ ...DEFAULT_APP_PREFERENCES });
+          setWatchExternal(DEFAULT_APP_PREFERENCES.defaultWatchExternal);
+          handleChangeEditorFontSize(13);
+          handleChangePlaybackSpeed(30);
+          showToast("アプリ環境設定を初期値に戻しました");
+        }}
+        displayOptions={displayOptions}
+        onUpdateDisplayOptions={(patch) =>
+          setDisplayOptions((prev) => ({ ...prev, ...patch }))
+        }
+        editorFontSize={editorFontSize}
+        onChangeEditorFontSize={handleChangeEditorFontSize}
+        playbackSpeed={playbackSpeed}
+        onChangePlaybackSpeed={handleChangePlaybackSpeed}
+        skipToolChangeTime={skipToolChangeTime}
+        onToggleSkipToolChangeTime={handleToggleSkipToolChangeTime}
+        recentFilesCount={recentFiles.length}
+        onResetCameraViews={() => {
+          savePaneCamerasToStorage(defaultSavedPaneCameras());
+          setCameraCommand((c) => ({ preset: "resetAll", seq: (c?.seq ?? 0) + 1 }));
+          showToast("カメラ角度を初期位置へリセットしました");
+        }}
+        onClearRecentFiles={() => {
+          handleClearRecentFiles();
+          showToast("最近開いたファイルの履歴をクリアしました");
+        }}
+        onCheckForUpdates={() => {
+          void handleCheckForUpdates(false);
+        }}
+        onOpenShortcuts={() => setHelpModal("shortcuts")}
+        onClose={() => setSettingsOpen(false)}
+      />
       <UpdateModal
         open={updateModalOpen}
         state={updateState}

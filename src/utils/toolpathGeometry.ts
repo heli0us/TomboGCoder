@@ -13,6 +13,8 @@ export type SnapKind = "endpoint" | "midpoint" | "center" | "onpath";
 export interface SnapPoint {
   pos: Point3;
   kind: SnapKind;
+  /** このスナップ点に紐づく元セグメント群（円弧中心スナップ時に対象円弧全体をハイライトするために使用） */
+  sourceSegments?: PathSegment[];
 }
 
 export function snapKindLabel(kind: SnapKind): string {
@@ -104,7 +106,12 @@ export function updateScreenSpaceMarkers(
       scale = orthoWorldPerPx * px;
     }
     scale = Math.max(0.05, scale);
-    child.scale.setScalar(scale);
+    const aspect = (child.userData?.screenAspect as number | undefined) ?? 1;
+    if (aspect !== 1) {
+      child.scale.set(scale * aspect, scale, scale);
+    } else {
+      child.scale.setScalar(scale);
+    }
   }
 }
 
@@ -187,35 +194,46 @@ export function samplePolylineAt(
 /** 単一セグメントの特徴スナップ点（端点・実中点・円弧中心）を取得 */
 export function getSegmentSnapPoints(seg: PathSegment): SnapPoint[] {
   const pts: SnapPoint[] = [
-    { pos: seg.start, kind: "endpoint" },
-    { pos: seg.end, kind: "endpoint" },
+    { pos: seg.start, kind: "endpoint", sourceSegments: [seg] },
+    { pos: seg.end, kind: "endpoint", sourceSegments: [seg] },
   ];
   if (seg.points.length >= 2) {
     // 円弧・直線ともにポリライン上の正確な実中点（円弧なら弧のど真ん中）を算出
     const mid = samplePolylineAt(seg.points, 0.5).pos;
-    pts.push({ pos: mid, kind: "midpoint" });
+    pts.push({ pos: mid, kind: "midpoint", sourceSegments: [seg] });
   }
   if (seg.arcCenter) {
-    pts.push({ pos: seg.arcCenter, kind: "center" });
+    pts.push({ pos: seg.arcCenter, kind: "center", sourceSegments: [seg] });
   }
   return pts;
 }
 
-/** セグメント列からスナップ候補点（端点・中点・円弧中心）を抽出 */
+/** セグメント列からスナップ候補点（端点・中点・円弧中心）を抽出（同一中心の分割円弧は束ねて保持） */
 export function extractSnapPoints(segments: PathSegment[]): SnapPoint[] {
   const list: SnapPoint[] = [];
-  const seen = new Set<string>();
-  const addPt = (pos: Point3, kind: SnapKind) => {
+  const byKey = new Map<string, SnapPoint>();
+  const addPt = (pos: Point3, kind: SnapKind, seg: PathSegment) => {
     const key = `${kind}:${pos.x.toFixed(3)},${pos.y.toFixed(3)},${pos.z.toFixed(3)}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    list.push({ pos, kind });
+    const existing = byKey.get(key);
+    if (existing) {
+      // 2分割・4分割された真円や同心円弧を同じ中心点へ束ねて、ホバー/確定時に円全体をハイライト可能にする
+      if (kind === "center" && existing.sourceSegments && existing.sourceSegments.length < 24) {
+        if (!existing.sourceSegments.some((s) => s.id === seg.id)) {
+          existing.sourceSegments.push(seg);
+        }
+      }
+      return;
+    }
+    const entry: SnapPoint = { pos, kind, sourceSegments: [seg] };
+    byKey.set(key, entry);
+    list.push(entry);
   };
 
   const stride = segments.length > 20000 ? Math.ceil(segments.length / 20000) : 1;
   for (let i = 0; i < segments.length; i += stride) {
-    for (const sp of getSegmentSnapPoints(segments[i])) {
-      addPt(sp.pos, sp.kind);
+    const seg = segments[i];
+    for (const sp of getSegmentSnapPoints(seg)) {
+      addPt(sp.pos, sp.kind, seg);
     }
   }
   return list;
@@ -281,6 +299,139 @@ function createAxisLabelSprite(letter: "X" | "Y" | "Z", colorHex: string): THREE
   const sprite = new THREE.Sprite(mat);
   sprite.scale.set(0.36, 0.36, 1);
   sprite.renderOrder = 13;
+  return sprite;
+}
+
+export type MeasureLabelMode = "delta" | "length" | "both";
+
+export interface MeasureLabelData {
+  dx: number;
+  dy: number;
+  dz: number;
+  dist3d: number;
+}
+
+interface ColoredToken {
+  text: string;
+  color: string;
+}
+
+/** 連続チェーン計測の各線分中点に浮かべる角丸ピル型の寸法ラベルスプライトを生成（ΔXYZ 軸色分け対応） */
+export function createMeasureLabelSprite(
+  data: MeasureLabelData,
+  mode: MeasureLabelMode = "delta",
+): THREE.Sprite {
+  const fontSize = 32;
+  const subFontSize = 26;
+  const padX = 20;
+  const padY = 12;
+  const eps = 0.0005;
+
+  // ΔXYZ トークン列を構築（0.000 の軸は省略して見やすく、全軸0のときのみ 0.000）
+  const deltaTokens: ColoredToken[] = [];
+  const pushAxis = (axis: string, axisColor: string, val: number) => {
+    if (Math.abs(val) < eps) return;
+    if (deltaTokens.length > 0) deltaTokens.push({ text: "  ", color: "#64748b" });
+    deltaTokens.push({ text: axis, color: axisColor });
+    deltaTokens.push({ text: val.toFixed(3), color: "#f8fafc" });
+  };
+  pushAxis("ΔX ", "#f87171", data.dx);
+  pushAxis("ΔY ", "#4ade80", data.dy);
+  pushAxis("ΔZ ", "#60a5fa", data.dz);
+  if (deltaTokens.length === 0) {
+    deltaTokens.push({ text: "Δ ", color: "#94a3b8" }, { text: "0.000", color: "#f8fafc" });
+  }
+
+  const lengthTokens: ColoredToken[] = [
+    { text: "L ", color: "#fb923c" },
+    { text: data.dist3d.toFixed(3), color: "#fef08a" },
+  ];
+
+  const rows: Array<{ tokens: ColoredToken[]; size: number }> =
+    mode === "delta"
+      ? [{ tokens: deltaTokens, size: fontSize }]
+      : mode === "length"
+        ? [{ tokens: [{ text: data.dist3d.toFixed(3), color: "#fef08a" }], size: fontSize }]
+        : [
+            { tokens: deltaTokens, size: fontSize },
+            { tokens: lengthTokens, size: subFontSize },
+          ];
+
+  const measureCanvas = document.createElement("canvas");
+  const mCtx = measureCanvas.getContext("2d");
+  const measureRowWidth = (tokens: ColoredToken[], size: number) => {
+    if (!mCtx) return tokens.reduce((acc, t) => acc + t.text.length * size * 0.62, 0);
+    mCtx.font = `700 ${size}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    return Math.ceil(tokens.reduce((acc, t) => acc + mCtx.measureText(t.text).width, 0));
+  };
+
+  const rowWidths = rows.map((r) => measureRowWidth(r.tokens, r.size));
+  const maxRowW = Math.max(...rowWidths);
+  const width = Math.max(112, maxRowW + padX * 2);
+  const lineGap = rows.length > 1 ? 8 : 0;
+  const contentH = rows.reduce((acc, r) => acc + r.size * 1.15, 0) + lineGap;
+  const height = Math.max(60, Math.ceil(contentH + padY * 2));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+
+  if (ctx) {
+    const r = 15;
+    const inset = 3;
+    const bw = width - inset * 2;
+    const bh = height - inset * 2;
+
+    ctx.beginPath();
+    ctx.moveTo(inset + r, inset);
+    ctx.lineTo(inset + bw - r, inset);
+    ctx.quadraticCurveTo(inset + bw, inset, inset + bw, inset + r);
+    ctx.lineTo(inset + bw, inset + bh - r);
+    ctx.quadraticCurveTo(inset + bw, inset + bh, inset + bw - r, inset + bh);
+    ctx.lineTo(inset + r, inset + bh);
+    ctx.quadraticCurveTo(inset, inset + bh, inset, inset + bh - r);
+    ctx.lineTo(inset, inset + r);
+    ctx.quadraticCurveTo(inset, inset, inset + r, inset);
+    ctx.closePath();
+
+    ctx.fillStyle = "rgba(18, 20, 27, 0.94)";
+    ctx.fill();
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = "rgba(249, 115, 22, 0.92)";
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+
+    let curY = (height - contentH) * 0.5;
+    rows.forEach((row, rIdx) => {
+      const rowH = row.size * 1.15;
+      const centerY = curY + rowH * 0.5 + 1;
+      ctx.font = `700 ${row.size}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+      let x = (width - rowWidths[rIdx]) * 0.5;
+      for (const tok of row.tokens) {
+        ctx.fillStyle = tok.color;
+        ctx.fillText(tok.text, x, centerY);
+        x += ctx.measureText(tok.text).width;
+      }
+      curY += rowH + lineGap;
+    });
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.userData.screenPx = rows.length > 1 ? 30 : 19;
+  sprite.userData.screenAspect = width / height;
+  sprite.renderOrder = 22;
   return sprite;
 }
 

@@ -61,6 +61,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ mode, isMac, onClose }) =>
                     ["左サイドバー切替", `${mod}B`],
                     ["NCエディタ切替", `${mod}E`],
                     ["下部パネル切替", `${mod}J`],
+                    ["環境設定を開く", `${mod},`],
                   ] as const
                 ).map(([label, key]) => (
                   <div
@@ -88,7 +89,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ mode, isMac, onClose }) =>
                       ["画面の平行移動 (パン)", "左 / 中ドラッグ"],
                       ["3D回転 (オービット)", "右 / Shift+中ドラッグ"],
                       ["全体表示へフィット", "中ダブルクリック / F"],
-                      ["2点間計測 ON/OFF", "M (Escで終了)"],
+                      ["連続チェーン計測 ON/OFF", "M (Backspaceで1点戻す / Esc終了)"],
                       ["窓ズーム (範囲拡大)", "ビュー左上 窓ボタン"],
                     ] as const
                   ).map(([label, key]) => (

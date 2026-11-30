@@ -19,7 +19,7 @@ import {
   Scissors,
 } from "lucide-react";
 import type { CameraPreset, DisplayOptions } from "../../types/nc";
-import type { SnapPoint } from "../../utils/toolpathGeometry";
+import type { MeasureLabelMode, SnapPoint } from "../../utils/toolpathGeometry";
 import {
   PANE_ANGLE_OPTIONS,
   type PaneViewAngle,
@@ -58,7 +58,9 @@ interface ViewportOverlaysProps {
   measureMode: boolean;
   onToggleMeasureMode: () => void;
   measurePoints: SnapPoint[];
-  measureAnchor: { x: number; y: number } | null;
+  measureLabelMode: MeasureLabelMode;
+  onChangeMeasureLabelMode: (mode: MeasureLabelMode) => void;
+  onUndoMeasurePoint: () => void;
   onClearMeasurePoints: () => void;
   measurementStats: MeasurementStats | null;
   snapHover: ActiveSnapHover | null;
@@ -94,7 +96,9 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   measureMode,
   onToggleMeasureMode,
   measurePoints,
-  measureAnchor,
+  measureLabelMode,
+  onChangeMeasureLabelMode,
+  onUndoMeasurePoint,
   onClearMeasurePoints,
   measurementStats,
   snapHover,
@@ -355,7 +359,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
                 ? "bg-[#ea580c] text-white font-medium shadow-sm"
                 : "text-[#cccccc] hover:bg-[#2f333c]"
             }`}
-            title="2点間計測 (M で切替 / 端点・中点・円弧中心・軌道上スナップ / Escで終了)"
+            title="連続チェーン計測 (M で切替 / クリックで連続追加 / Backspaceで1点戻す / Escで終了)"
           >
             <Ruler className="w-3.5 h-3.5 shrink-0" />
             {!isCompactToolbar && <span>計測</span>}
@@ -470,10 +474,12 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
         showToolWidthFill={displayOptions.showToolWidthFill}
         measureMode={measureMode}
         measurePoints={measurePoints}
-        measureAnchor={measureAnchor}
+        measureLabelMode={measureLabelMode}
+        onChangeMeasureLabelMode={onChangeMeasureLabelMode}
         measurementStats={measurementStats}
         snapHover={snapHover}
         hoverInfo={hoverInfo}
+        onUndoMeasurePoint={onUndoMeasurePoint}
         onClearMeasurePoints={onClearMeasurePoints}
       />
 
@@ -481,7 +487,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
 
       {/* 右下（トレースバー直上）：ミニマル ? 操作ヘルプボタン & ポップオーバー */}
       <div
-        className="pointer-events-auto absolute bottom-[62px] right-3 z-20"
+        className="pointer-events-auto absolute bottom-[84px] right-3 z-20"
         onMouseEnter={() => setHelpOpen(true)}
         onMouseLeave={() => setHelpOpen(false)}
       >
@@ -500,7 +506,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
               <span className="font-mono text-[#cbd5e1]">中Wクリック / F</span>
               <span className="text-[#94a3b8]">全体フィット表示</span>
               <span className="font-mono text-[#cbd5e1]">M / Esc</span>
-              <span className="text-[#94a3b8]">2点間計測 ON/OFF / 終了</span>
+              <span className="text-[#94a3b8]">連続計測 ON/OFF / 終了</span>
               <span className="font-mono text-[#cbd5e1]">Space / ← →</span>
               <span className="text-[#94a3b8]">トレース再生 / 1ステップ</span>
               <span className="font-mono text-[#cbd5e1]">Cmd/Ctrl + B/E/J</span>

@@ -58,6 +58,7 @@ interface TopBarProps {
   onToggleWatchExternal: () => void;
   onExportCsv: () => void;
   onExportHtml: () => void;
+  onOpenSettings: () => void;
   onQuitApp: () => void;
   // 編集系
   onEditUndo: () => void;
@@ -122,6 +123,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleWatchExternal,
   onExportCsv,
   onExportHtml,
+  onOpenSettings,
   onQuitApp,
   onEditUndo,
   onEditRedo,
@@ -428,6 +430,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                       label="HTML加工レポート出力..."
                       disabled={!hasDocument}
                       onClick={onExportHtml}
+                    />
+                    <MenuDivider />
+                    <MenuItem
+                      label="環境設定..."
+                      shortcut={`${mod},`}
+                      onClick={onOpenSettings}
                     />
                     <MenuDivider />
                     <MenuItem
