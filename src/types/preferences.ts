@@ -26,8 +26,9 @@ export interface AppPreferences {
   defaultEncoding: "UTF-8" | "Shift-JIS";
   defaultWatchExternal: boolean;
 
-  // 一般・システム
+  // 一般・システム・拡張機能
   autoCheckUpdate: boolean;
+  extCsawEnabled: boolean;
 }
 
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
@@ -52,6 +53,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultWatchExternal: true,
 
   autoCheckUpdate: true,
+  extCsawEnabled: true,
 };
 
 export interface ViewportBgPreset {

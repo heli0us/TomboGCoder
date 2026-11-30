@@ -166,6 +166,10 @@ export function loadSavedAppPreferences(): AppPreferences {
         typeof p.autoCheckUpdate === "boolean"
           ? p.autoCheckUpdate
           : DEFAULT_APP_PREFERENCES.autoCheckUpdate,
+      extCsawEnabled:
+        typeof p.extCsawEnabled === "boolean"
+          ? p.extCsawEnabled
+          : DEFAULT_APP_PREFERENCES.extCsawEnabled,
     };
   } catch {
     return { ...DEFAULT_APP_PREFERENCES };

@@ -3,6 +3,7 @@ import {
   ArrowDownToLine,
   Box,
   Check,
+  Disc3,
   FileCode2,
   Keyboard,
   PlayCircle,
@@ -46,6 +47,7 @@ interface SettingsModalProps {
   onClearRecentFiles: () => void;
   onCheckForUpdates: () => void;
   onOpenShortcuts: () => void;
+  onOpenCsawGenerator: () => void;
   onClose: () => void;
 }
 
@@ -228,6 +230,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClearRecentFiles,
   onCheckForUpdates,
   onOpenShortcuts,
+  onOpenCsawGenerator,
   onClose,
 }) => {
   const [category, setCategory] = useState<SettingsCategory>(initialCategory);
@@ -904,6 +907,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   一般・データ管理
                 </h3>
+
+                {matches("拡張 プラグイン c-saw csaw ノコ gコード 生成 右クリック") && (
+                  <SettingRow
+                    title="拡張機能: C-SAW Gコード生成"
+                    description="エディタの右クリックメニューと編集メニューに丸鋸（C-SAW）Gコード生成＆PRECUT合成ツールを追加します"
+                  >
+                    <div className="flex items-center gap-2">
+                      {preferences.extCsawEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenCsawGenerator();
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[11px] text-[#7dd3fc] hover:text-white flex items-center gap-1 transition-colors"
+                        >
+                          <Disc3 className="w-3 h-3" />
+                          開く
+                        </button>
+                      )}
+                      <ToggleSwitch
+                        checked={preferences.extCsawEnabled}
+                        onChange={(v) => onUpdatePreferences({ extCsawEnabled: v })}
+                      />
+                    </div>
+                  </SettingRow>
+                )}
 
                 {matches("アップデート 更新 自動 確認 バージョン") && (
                   <SettingRow

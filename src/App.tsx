@@ -14,6 +14,7 @@ import {
 } from "./components/FileActionModals";
 import { HelpModal } from "./components/HelpModals";
 import { SettingsModal } from "./components/SettingsModal";
+import { CsawGeneratorModal } from "./extensions/csaw/CsawGeneratorModal";
 import { UpdateModal, type UpdateModalState } from "./components/UpdateModal";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import {
@@ -107,6 +108,7 @@ export function App() {
   );
   const [helpModal, setHelpModal] = useState<null | "shortcuts" | "about">(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [csawModalOpen, setCsawModalOpen] = useState<boolean>(false);
   const [appPreferences, setAppPreferences] = useState<AppPreferences>(() =>
     loadSavedAppPreferences(),
   );
@@ -1367,6 +1369,10 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (csawModalOpen) {
+          setCsawModalOpen(false);
+          return;
+        }
         if (settingsOpen) {
           setSettingsOpen(false);
           return;
@@ -1466,6 +1472,7 @@ export function App() {
     handleCloseDocument,
     handleTogglePlay,
     effectiveResult,
+    csawModalOpen,
     settingsOpen,
     helpModal,
     unsavedPrompt,
@@ -1589,6 +1596,8 @@ export function App() {
           setSidebarTab("edit");
           setSidebarOpen(true);
         }}
+        csawExtensionEnabled={appPreferences.extCsawEnabled}
+        onOpenCsawGenerator={() => setCsawModalOpen(true)}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onToggleEditor={() => setEditorOpen((v) => !v)}
         onToggleBottom={() => setBottomCollapsed((v) => !v)}
@@ -1840,6 +1849,18 @@ export function App() {
                       breakpoints={breakpoints}
                       onToggleBreakpoint={handleToggleBreakpoint}
                       onLineClick={jumpToLine}
+                      extensionMenuItems={
+                        appPreferences.extCsawEnabled
+                          ? [
+                              {
+                                id: "ext-csaw",
+                                label: "C-SAW Gコード生成...",
+                                badge: "C-SAW",
+                                onClick: () => setCsawModalOpen(true),
+                              },
+                            ]
+                          : []
+                      }
                     />
                   </div>
                 </div>
@@ -2025,7 +2046,49 @@ export function App() {
           void handleCheckForUpdates(false);
         }}
         onOpenShortcuts={() => setHelpModal("shortcuts")}
+        onOpenCsawGenerator={() => setCsawModalOpen(true)}
         onClose={() => setSettingsOpen(false)}
+      />
+      <CsawGeneratorModal
+        open={csawModalOpen}
+        hasDocument={hasDocument}
+        currentEditorSource={source}
+        onInsertAtCursor={(gcode) => {
+          const normalized = gcode.replace(/\r\n/g, "\n");
+          setEditorOpen(true);
+          const inserted = ncEditorRef.current?.insertAtSelection(normalized);
+          if (!inserted) {
+            setSource((prev) => (prev ? `${prev}\n${normalized}` : normalized));
+          }
+          setIsDirty(true);
+          showToast("C-SAW Gコードをカーソル位置へ挿入しました");
+        }}
+        onReplaceOrOpenDocument={(gcode, suggestedFileName) => {
+          const normalized = gcode.replace(/\r\n/g, "\n");
+          setIsPlaying(false);
+          setBreakReason(null);
+          setActiveSegmentIndex(0);
+          pendingAutoFitRef.current = true;
+          if (!hasDocument) {
+            setHasDocument(true);
+            setSource(normalized);
+            setFilePath(null);
+            setFileName(suggestedFileName);
+            setEncoding(appPreferences.defaultEncoding);
+            setBreakpoints([]);
+            setEditorOpen(true);
+            setIsDirty(true);
+            showToast(`C-SAW Gコードを新規作成しました (${suggestedFileName})`);
+          } else {
+            const replaced = ncEditorRef.current?.replaceEntireDocument(normalized);
+            if (!replaced) {
+              setSource(normalized);
+            }
+            setIsDirty(true);
+            showToast("C-SAW Gコードをエディタへ反映しました");
+          }
+        }}
+        onClose={() => setCsawModalOpen(false)}
       />
       <UpdateModal
         open={updateModalOpen}

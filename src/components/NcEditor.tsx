@@ -50,6 +50,13 @@ export interface NcEditorHandle {
   selectAll: () => void;
 }
 
+export interface EditorExtensionMenuItem {
+  id: string;
+  label: string;
+  badge?: string;
+  onClick: () => void;
+}
+
 interface NcEditorProps {
   value: string;
   onChange: (value: string) => void;
@@ -61,6 +68,7 @@ interface NcEditorProps {
   breakpoints: number[];
   onToggleBreakpoint: (lineNumber: number) => void;
   onLineClick?: (lineNumber: number) => void;
+  extensionMenuItems?: EditorExtensionMenuItem[];
 }
 
 // 外部から現在トレース行・診断行・ブレイクポイントをエディタへ反映する StateEffect
@@ -311,6 +319,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       breakpoints,
       onToggleBreakpoint,
       onLineClick,
+      extensionMenuItems = [],
     },
     ref,
   ) => {
@@ -567,8 +576,9 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
     const lineNumber = view.state.doc.lineAt(pos).number;
     const sel = view.state.selection.main;
     const hasSelection = sel.from !== sel.to;
-    const menuW = 224;
-    const menuH = 268;
+    const menuW = 240;
+    const extExtraH = extensionMenuItems.length > 0 ? 28 + extensionMenuItems.length * 28 : 0;
+    const menuH = 272 + extExtraH;
     const x = Math.min(e.clientX, Math.max(8, window.innerWidth - menuW - 8));
     const y = Math.min(e.clientY, Math.max(8, window.innerHeight - menuH - 8));
 
@@ -637,7 +647,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
     >
       {ctxMenu && (
         <div
-          className="fixed z-50 w-56 bg-[#252526] border border-[#3c3c3c] rounded-md shadow-2xl py-1 text-[11.5px] text-[#d4d4d4] select-none"
+          className="fixed z-50 w-60 bg-[#252526] border border-[#3c3c3c] rounded-md shadow-2xl py-1 text-[11.5px] text-[#d4d4d4] select-none"
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
           onPointerDown={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
@@ -758,6 +768,32 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
               行 {ctxMenu.lineNumber} のブレイクポイントを{ctxMenu.hasBreakpoint ? "解除" : "設定"}
             </span>
           </button>
+
+          {extensionMenuItems.length > 0 && (
+            <>
+              <div className="my-1 border-t border-[#323233]" />
+              <div className="px-3 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[#7c8594]">
+                拡張機能
+              </div>
+              {extensionMenuItems.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setCtxMenu(null);
+                    item.onClick();
+                  }}
+                  className="w-full px-3 py-1 flex items-center justify-between gap-2 hover:bg-[#094771] hover:text-white"
+                >
+                  <span className="truncate text-[#7dd3fc]">{item.label}</span>
+                  {item.badge && (
+                    <span className="px-1 py-0 rounded bg-[#0c4a6e]/70 border border-[#38bdf8]/40 font-mono text-[9.5px] text-[#bae6fd] shrink-0">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </>
+          )}
         </div>
       )}
     </div>

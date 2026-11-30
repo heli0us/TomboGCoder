@@ -67,6 +67,8 @@ interface TopBarProps {
   onEditSelectAll: () => void;
   onInsertExternalFile: () => void;
   onOpenEditToolsPanel: () => void;
+  csawExtensionEnabled?: boolean;
+  onOpenCsawGenerator: () => void;
   // 表示系
   onToggleSidebar: () => void;
   onToggleEditor: () => void;
@@ -131,6 +133,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onEditSelectAll,
   onInsertExternalFile,
   onOpenEditToolsPanel,
+  csawExtensionEnabled = true,
+  onOpenCsawGenerator,
   onToggleSidebar,
   onToggleEditor,
   onToggleBottom,
@@ -467,6 +471,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                       label="正規表現置換ルール & 定型文パネル..."
                       onClick={onOpenEditToolsPanel}
                     />
+                    {csawExtensionEnabled && (
+                      <>
+                        <MenuDivider />
+                        <MenuItem
+                          label="C-SAW Gコード生成 (拡張機能)..."
+                          onClick={onOpenCsawGenerator}
+                        />
+                      </>
+                    )}
                   </div>
                 )}
 
