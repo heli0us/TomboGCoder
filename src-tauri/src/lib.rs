@@ -806,4 +806,84 @@ M30
         assert!((cut_saw.modal_state.tool_diameter - 3.2).abs() < 1e-6);
         assert_eq!(cut_saw.modal_state.tool_name, "C-SAW");
     }
+
+    #[test]
+    fn test_detailed_hyphenated_tool_comments_detection() {
+        let mut cfg = MachineConfig::default();
+        cfg.tool_comment_rules.push(models::ToolCommentRule {
+            id: "rule-csaw".to_string(),
+            prefix: "C-SAW".to_string(),
+            mode: "fixed_diameter".to_string(),
+            multiplier: 1.0,
+            fixed_diameter: 3.4,
+            shape: "endmill".to_string(),
+            enabled: true,
+        });
+
+        let cases = [
+            ("ST8-60L-H11-50T", 8.0, "endmill"),
+            ("H11-ST8-60L-50T", 8.0, "endmill"),
+            ("50T-H11-60L-ST8", 8.0, "endmill"),
+            ("T105-ST-8-60L-H11-50T", 8.0, "endmill"),
+            ("ST 8 - 60L - H11 - 50T", 8.0, "endmill"),
+            ("ＳＴ８－６０Ｌ－Ｈ１１－５０Ｔ", 8.0, "endmill"),
+            ("R6-80L-H12-50T", 12.0, "ball"),
+            ("H05-TP10-40L-50T", 10.0, "chamfer"),
+            ("EM10R0.5-4F-60L-H08", 10.0, "endmill"),
+            ("DR6.5×50L-H03", 6.5, "drill"),
+            ("C-SAW-H18-50T", 3.4, "endmill"),
+            ("H18-C-SAW-50T", 3.4, "endmill"),
+        ];
+
+        for (comment, expected_dia, expected_shape) in cases {
+            let extracted = parser::extract_tool_spec_from_comment(comment, &cfg.tool_comment_rules)
+                .unwrap_or_else(|| panic!("抽出失敗: {}", comment));
+            assert!(
+                (extracted.0 - expected_dia).abs() < 1e-6,
+                "{}: expected {}, got {}",
+                comment,
+                expected_dia,
+                extracted.0
+            );
+            assert_eq!(extracted.1.as_deref(), Some(expected_shape), "{}", comment);
+        }
+
+        // 単独コメント行 & M06同行コメントでもシミュレーションへ確実に反映されること
+        let nc = r#"
+G90 G00 G54 X0. Y0. Z20.
+M06 T105 (ST8-60L-H11-50T)
+T01
+M03 S11000
+G01 X40. F800.
+M05
+M06 T106
+(H12-R6-80L-50T)
+T01
+M03 S11000
+G01 X80. F600.
+M05
+M30
+"#;
+        let res = simulator::simulate_nc(nc, &cfg, None);
+        assert_eq!(res.detected_tools, vec![105, 106]);
+
+        let cut1 = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("X40."))
+            .unwrap();
+        assert_eq!(cut1.tool_number, 105);
+        assert!((cut1.modal_state.tool_diameter - 8.0).abs() < 1e-6);
+        assert_eq!(cut1.modal_state.tool_name, "ST8-60L-H11-50T");
+
+        let cut2 = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("X80."))
+            .unwrap();
+        assert_eq!(cut2.tool_number, 106);
+        assert!((cut2.modal_state.tool_diameter - 12.0).abs() < 1e-6);
+        assert_eq!(cut2.modal_state.tool_shape, "ball");
+        assert_eq!(cut2.modal_state.tool_name, "H12-R6-80L-50T");
+    }
 }

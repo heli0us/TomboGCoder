@@ -286,6 +286,21 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
             detected_programs.insert(prog.clone());
         }
         if block.words.is_empty() {
+            // 単独コメント行に工具名（例: `(ST8-60L-H11-50T)`）が書かれている場合も動的反映
+            if config.auto_extract_diameter && !block.comments.is_empty() {
+                for c in &block.comments {
+                    if let Some((dia, shape_opt)) =
+                        extract_tool_spec_from_comment(c, &config.tool_comment_rules)
+                    {
+                        state.inline_tool_override = Some(ToolSpec {
+                            diameter: dia,
+                            shape: shape_opt.unwrap_or_else(|| guess_tool_shape(c)),
+                            name: c.clone(),
+                        });
+                        break;
+                    }
+                }
+            }
             continue;
         }
 
@@ -570,30 +585,8 @@ fn execute_block(
         }
     }
 
-    // Tワードとコメントが同行にある場合、マシン設定のコメント抽出ルールに従って工具径・形状を動的反映
-    let has_t_word = block.words.iter().any(|w| w.letter == 'T');
-    if config.auto_extract_diameter && has_t_word {
-        let mut matched_spec: Option<ToolSpec> = None;
-        for c in &block.comments {
-            if let Some((dia, shape_opt)) =
-                extract_tool_spec_from_comment(c, &config.tool_comment_rules)
-            {
-                matched_spec = Some(ToolSpec {
-                    diameter: dia,
-                    shape: shape_opt.unwrap_or_else(|| guess_tool_shape(c)),
-                    name: c.clone(),
-                });
-                break;
-            }
-        }
-        if matched_spec.is_some() {
-            state.inline_tool_override = matched_spec;
-        } else if !m_codes.contains(&6) && (!use_atc_spindle || !state.atc_spindle_active) {
-            state.inline_tool_override = None;
-        }
-    }
-
     // 2. 工具交換 (M06) イベント記録（プリセレクト工具を主軸へ装着）
+    let mut m06_segment_idx: Option<usize> = None;
     if m_codes.contains(&6) {
         if let Some(staged) = state.staged_tool.take() {
             state.tool_number = staged;
@@ -606,6 +599,7 @@ fn execute_block(
         if state.tool_number > 0 {
             detected_tools.insert(state.tool_number);
         }
+        m06_segment_idx = Some(segments.len());
         segments.push(PathSegment {
             id: *seg_id,
             line_number: block.line_number,
@@ -633,6 +627,34 @@ fn execute_block(
             modal_state: state.snapshot(effective_tools, effective_diameters),
         });
         *seg_id += 1;
+    }
+
+    // Tワードとコメントが同行にある場合、マシン設定のコメント抽出ルールに従って工具径・形状を動的反映
+    // （M06 と同行の `M06 T105 (ST8-60L-H11-50T)` にも対応するため M06 クリア後に評価）
+    let has_t_word = block.words.iter().any(|w| w.letter == 'T');
+    if config.auto_extract_diameter && has_t_word {
+        let mut matched_spec: Option<ToolSpec> = None;
+        for c in &block.comments {
+            if let Some((dia, shape_opt)) =
+                extract_tool_spec_from_comment(c, &config.tool_comment_rules)
+            {
+                matched_spec = Some(ToolSpec {
+                    diameter: dia,
+                    shape: shape_opt.unwrap_or_else(|| guess_tool_shape(c)),
+                    name: c.clone(),
+                });
+                break;
+            }
+        }
+        if matched_spec.is_some() {
+            state.inline_tool_override = matched_spec;
+            // 同行 M06 セグメントのスナップショットにも最新工具名を反映
+            if let Some(idx) = m06_segment_idx {
+                segments[idx].modal_state = state.snapshot(effective_tools, effective_diameters);
+            }
+        } else if !m_codes.contains(&6) && (!use_atc_spindle || !state.atc_spindle_active) {
+            state.inline_tool_override = None;
+        }
     }
 
     // 2.5. プログラムストップ (M00) イベント記録（移動のない単独M00行でもブレイク停止できるよう独立セグメント化）
