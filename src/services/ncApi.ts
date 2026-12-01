@@ -231,3 +231,57 @@ export async function onNcFileChanged(
     callback(event.payload);
   });
 }
+
+export interface FileAssociationStatus {
+  platform: "windows" | "macos" | "linux" | string;
+  supported: boolean;
+  executablePath: string;
+  associatedExtensions: string[];
+}
+
+export const ASSOCIATABLE_NC_EXTENSIONS = [
+  "nc",
+  "dnc",
+  "tap",
+  "gcode",
+  "cnc",
+  "min",
+  "prg",
+  "iso",
+  "eia",
+] as const;
+
+/** 起動引数（ショートカットD&D / 関連付けダブルクリック）で渡された待機ファイルパスを取得 */
+export async function takePendingOpenFile(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("take_pending_open_file");
+}
+
+/** 起動中のアプリに対してOSから「ファイルを開く」イベントが来たときに購読（macOS D&D / 関連付け等） */
+export async function onOpenFileRequest(
+  callback: (filePath: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>("open-file-request", (event) => {
+    callback(event.payload);
+  });
+}
+
+/** 現在のOS・拡張子ごとのファイル関連付け状態を取得 */
+export async function getFileAssociations(
+  extensions: readonly string[] = ASSOCIATABLE_NC_EXTENSIONS,
+): Promise<FileAssociationStatus> {
+  return invoke<FileAssociationStatus>("get_file_associations", {
+    extensions: [...extensions],
+  });
+}
+
+/** 選択した拡張子のファイル関連付けを登録・解除（Windows HKCU・管理者権限不要） */
+export async function applyFileAssociations(
+  register: string[],
+  unregister: string[],
+): Promise<FileAssociationStatus> {
+  return invoke<FileAssociationStatus>("apply_file_associations", {
+    register,
+    unregister,
+  });
+}

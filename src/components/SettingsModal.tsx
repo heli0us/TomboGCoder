@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownToLine,
   Box,
@@ -6,6 +6,7 @@ import {
   Disc3,
   FileCode2,
   Keyboard,
+  Link2,
   PlayCircle,
   RotateCcw,
   Search,
@@ -16,6 +17,13 @@ import {
   X,
 } from "lucide-react";
 import pkg from "../../package.json";
+import {
+  ASSOCIATABLE_NC_EXTENSIONS,
+  type FileAssociationStatus,
+  applyFileAssociations,
+  getFileAssociations,
+  isTauriRuntime,
+} from "../services/ncApi";
 import type { DisplayOptions } from "../types/nc";
 import {
   type AppPreferences,
@@ -236,6 +244,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [category, setCategory] = useState<SettingsCategory>(initialCategory);
   const [query, setQuery] = useState("");
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+
+  // ファイル関連付け状態（モーダルを開いたときに現在の登録状況をOSから取得）
+  const [assocStatus, setAssocStatus] = useState<FileAssociationStatus | null>(null);
+  const [selectedExts, setSelectedExts] = useState<string[]>([]);
+  const [assocBusy, setAssocBusy] = useState(false);
+  const [assocMessage, setAssocMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!open || !isTauriRuntime()) return;
+    let cancelled = false;
+    setAssocMessage(null);
+    getFileAssociations(ASSOCIATABLE_NC_EXTENSIONS)
+      .then((st) => {
+        if (cancelled) return;
+        setAssocStatus(st);
+        setSelectedExts(st.associatedExtensions);
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const toggleExtSelection = (ext: string) => {
+    setAssocMessage(null);
+    setSelectedExts((prev) =>
+      prev.includes(ext) ? prev.filter((x) => x !== ext) : [...prev, ext],
+    );
+  };
+
+  const handleApplyAssociations = async () => {
+    if (!assocStatus?.supported || assocBusy) return;
+    setAssocBusy(true);
+    setAssocMessage(null);
+    try {
+      const register = [...selectedExts];
+      const unregister = ASSOCIATABLE_NC_EXTENSIONS.filter((ext) => !selectedExts.includes(ext));
+      const updated = await applyFileAssociations(register, unregister);
+      setAssocStatus(updated);
+      setSelectedExts(updated.associatedExtensions);
+      setAssocMessage({
+        kind: "ok",
+        text:
+          updated.associatedExtensions.length > 0
+            ? `${updated.associatedExtensions.map((e) => `.${e}`).join(" ")} を TomboGCoder に関連付けました`
+            : "TomboGCoder のファイル関連付けをすべて解除しました",
+      });
+    } catch (err) {
+      setAssocMessage({ kind: "err", text: `関連付けの更新に失敗しました: ${String(err)}` });
+    } finally {
+      setAssocBusy(false);
+    }
+  };
+
+  const assocHasChanges = useMemo(() => {
+    if (!assocStatus?.supported) return false;
+    const cur = [...assocStatus.associatedExtensions].sort().join(",");
+    const next = [...selectedExts].sort().join(",");
+    return cur !== next;
+  }, [assocStatus, selectedExts]);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -933,6 +1005,139 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                   </SettingRow>
+                )}
+
+                {matches(
+                  "関連付け 拡張子 ショートカット ドラッグ ドロップ nc dnc tap gcode ダブルクリック 既定 アプリ",
+                ) && (
+                  <div className="py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-medium text-[#e2e8f0] flex items-center gap-1.5">
+                          <Link2 className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                          <span>ファイル関連付け ＆ ショートカット起動</span>
+                        </div>
+                        <div className="text-[10.5px] text-[#8b95a7] mt-0.5 leading-relaxed">
+                          デスクトップ等のショートカットへ NC ファイルをドラッグ＆ドロップして直接開けます。
+                          {assocStatus?.supported
+                            ? " よく使う拡張子を関連付けるとダブルクリックでも TomboGCoder で開けます（管理者権限不要）。"
+                            : " macOS 版はアプリバンドルに NC 拡張子を登録済みのため、Dock やアイコンへの D&D・「このアプリケーションで開く」に対応しています。"}
+                        </div>
+                      </div>
+                    </div>
+
+                    {assocStatus?.supported ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {ASSOCIATABLE_NC_EXTENSIONS.map((ext) => {
+                            const checked = selectedExts.includes(ext);
+                            const registered = assocStatus.associatedExtensions.includes(ext);
+                            return (
+                              <button
+                                key={ext}
+                                type="button"
+                                onClick={() => toggleExtSelection(ext)}
+                                className={`px-2 py-1 rounded-md border font-mono text-[11px] flex items-center gap-1.5 transition-colors ${
+                                  checked
+                                    ? "bg-[#0c4a6e]/65 border-[#38bdf8]/75 text-white font-semibold"
+                                    : "bg-[#151821] border-[#2c3242] text-[#94a3b8] hover:border-[#475569] hover:text-white"
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    registered
+                                      ? "bg-[#4ade80]"
+                                      : checked
+                                        ? "bg-[#38bdf8]"
+                                        : "bg-[#3f4656]"
+                                  }`}
+                                />
+                                <span>.{ext}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <div className="flex items-center gap-1.5 text-[10px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAssocMessage(null);
+                                setSelectedExts(["nc", "dnc"]);
+                              }}
+                              className="px-2 py-0.5 rounded bg-[#232836] hover:bg-[#2d3447] text-[#cbd5e1] transition-colors"
+                            >
+                              標準 (.nc / .dnc)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAssocMessage(null);
+                                setSelectedExts([...ASSOCIATABLE_NC_EXTENSIONS]);
+                              }}
+                              className="px-2 py-0.5 rounded bg-[#232836] hover:bg-[#2d3447] text-[#cbd5e1] transition-colors"
+                            >
+                              すべて選択
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAssocMessage(null);
+                                setSelectedExts([]);
+                              }}
+                              className="px-2 py-0.5 rounded bg-[#232836] hover:bg-[#2d3447] text-[#94a3b8] hover:text-white transition-colors"
+                            >
+                              すべて解除
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={assocBusy || !assocHasChanges}
+                            onClick={() => void handleApplyAssociations()}
+                            className={`px-3 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                              assocHasChanges
+                                ? "bg-[#0284c7] hover:bg-[#0ea5e9] text-white shadow"
+                                : "bg-[#232836] text-[#64748b] cursor-default"
+                            } disabled:opacity-50`}
+                          >
+                            {assocBusy ? "適用中..." : "関連付けを適用"}
+                          </button>
+                        </div>
+
+                        {assocMessage && (
+                          <div
+                            className={`text-[10.5px] px-2 py-1 rounded border ${
+                              assocMessage.kind === "ok"
+                                ? "bg-[#14532d]/35 border-[#22c55e]/45 text-[#86efac]"
+                                : "bg-[#7f1d1d]/35 border-[#ef4444]/45 text-[#fecaca]"
+                            }`}
+                          >
+                            {assocMessage.text}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5 text-[10.5px] text-[#94a3b8]">
+                        <div className="flex flex-wrap gap-1">
+                          {ASSOCIATABLE_NC_EXTENSIONS.map((ext) => (
+                            <span
+                              key={ext}
+                              className="px-1.5 py-0.5 rounded bg-[#14171f] border border-[#2c3242] font-mono text-[10px] text-[#7dd3fc]"
+                            >
+                              .{ext}
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-[10px] text-[#7c8594] leading-relaxed">
+                          {isTauriRuntime()
+                            ? "Finder で対象ファイルを右クリック →「情報を見る」→「このアプリケーションで開く」で TomboGCoder を選び「すべてを変更」するとダブルクリック起動できます。"
+                            : "ファイル関連付け設定はデスクトップアプリ版で利用できます。"}
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {matches("アップデート 更新 自動 確認 バージョン") && (

@@ -28,6 +28,7 @@ import {
   exportReportFile,
   isTauriRuntime,
   onNcFileChanged,
+  onOpenFileRequest,
   openJsonFileDialog,
   openNcFileDialog,
   parseNcProgram,
@@ -35,6 +36,7 @@ import {
   saveNcFile,
   startWatchFile,
   stopWatchFile,
+  takePendingOpenFile,
 } from "./services/ncApi";
 import { buildCsvReport, buildHtmlReport } from "./utils/reportGenerator";
 import { buildFilteredParseResult } from "./utils/filterResult";
@@ -737,6 +739,47 @@ export function App() {
     },
     [confirmIfDirty, applyOpenedFile],
   );
+
+  // ショートカットへの D&D 起動・関連付けダブルクリック起動・macOS Opened イベントで渡されたファイルを自動オープン
+  const openExternalFileRef = useRef<(path: string) => void>(() => {});
+  openExternalFileRef.current = (path: string) => {
+    confirmIfDirty("別のファイルを開く", async () => {
+      try {
+        const file = await readNcFileByPath(path);
+        applyOpenedFile(file);
+      } catch (err) {
+        setParseError(`起動時ファイルを開けませんでした (${path}): ${String(err)}`);
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+
+    void takePendingOpenFile().then((pendingPath) => {
+      if (active && pendingPath) {
+        openExternalFileRef.current(pendingPath);
+      }
+    });
+
+    void onOpenFileRequest((incomingPath) => {
+      if (active && incomingPath) {
+        openExternalFileRef.current(incomingPath);
+      }
+    })
+      .then((fn) => {
+        if (!active) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   const performSaveFile = useCallback(
     async (saveAs: boolean): Promise<boolean> => {

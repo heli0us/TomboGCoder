@@ -1,4 +1,5 @@
 mod compensation;
+mod file_assoc;
 mod geometry;
 mod macro_engine;
 mod models;
@@ -85,6 +86,33 @@ struct WatchTarget {
     path: Option<String>,
     last_modified: Option<SystemTime>,
     generation: u64,
+}
+
+/// 起動時のコマンドライン引数（ショートカットD&D・関連付けダブルクリック）または macOS Opened で渡されたファイルパス
+#[derive(Default)]
+struct PendingOpenFileState {
+    path: Mutex<Option<String>>,
+}
+
+/// 起動時に待機中のファイルパスを取り出す（フロントエンド初期化完了後に1回呼ばれる）
+#[tauri::command]
+fn take_pending_open_file(state: State<'_, PendingOpenFileState>) -> Option<String> {
+    state.path.lock().ok().and_then(|mut g| g.take())
+}
+
+/// 現在のOS・拡張子ごとのファイル関連付け状態を取得する
+#[tauri::command]
+fn get_file_associations(extensions: Vec<String>) -> Result<file_assoc::FileAssociationStatus, String> {
+    file_assoc::get_status(&extensions)
+}
+
+/// 指定した拡張子のファイル関連付けを登録・解除する（Windows HKCU・管理者権限不要）
+#[tauri::command]
+fn apply_file_associations(
+    register: Vec<String>,
+    unregister: Vec<String>,
+) -> Result<file_assoc::FileAssociationStatus, String> {
+    file_assoc::apply_associations(&register, &unregister)
 }
 
 /// NCプログラム解析コマンド（フロントエンドから invoke で呼び出し）
@@ -341,8 +369,12 @@ M99
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let initial_open_file = file_assoc::extract_startup_file_from_args();
+    let app = tauri::Builder::default()
         .manage(WatchState::default())
+        .manage(PendingOpenFileState {
+            path: Mutex::new(initial_open_file),
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -422,9 +454,33 @@ pub fn run() {
             stop_watch_file,
             get_sample_nc,
             get_macro_sample_nc,
+            take_pending_open_file,
+            get_file_associations,
+            apply_file_associations,
         ])
-        .run(tauri::generate_context!())
-        .expect("TomboGCoder の起動中にエラーが発生しました");
+        .build(tauri::generate_context!())
+        .expect("TomboGCoder の初期化中にエラーが発生しました");
+
+    app.run(|_app_handle, _event| {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let tauri::RunEvent::Opened { urls } = _event {
+            for url in urls {
+                if let Ok(path_buf) = url.to_file_path() {
+                    if path_buf.is_file() {
+                        if let Some(path_str) = path_buf.to_str().map(|s| s.to_string()) {
+                            if let Ok(mut guard) =
+                                _app_handle.state::<PendingOpenFileState>().path.lock()
+                            {
+                                *guard = Some(path_str.clone());
+                            }
+                            let _ = _app_handle.emit("open-file-request", path_str);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
 }
 
 #[cfg(test)]
