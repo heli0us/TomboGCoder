@@ -34,6 +34,7 @@ import {
   parseNcProgram,
   readNcFileByPath,
   saveNcFile,
+  setSingleInstanceEnabled,
   startWatchFile,
   stopWatchFile,
   takePendingOpenFile,
@@ -71,7 +72,13 @@ import {
   prepareInsertNcCode,
   sanitizeFileName,
 } from "./utils/appStorage";
-import { type AppPreferences, DEFAULT_APP_PREFERENCES } from "./types/preferences";
+import {
+  type AppPreferences,
+  DEFAULT_APP_PREFERENCES,
+  FUNCTION_KEYS,
+  type FunctionKey,
+  type FunctionKeyAction,
+} from "./types/preferences";
 import { savePaneCamerasToStorage, defaultSavedPaneCameras } from "./utils/viewportCameras";
 import {
   BUILTIN_MACHINE_PROFILES,
@@ -368,12 +375,14 @@ export function App() {
     preset: CameraPreset | "fit" | "fitAll" | "resetAll";
     seq: number;
   } | null>(null);
+  const [toggleMeasureSeq, setToggleMeasureSeq] = useState<number>(0);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const ncEditorRef = useRef<NcEditorHandle | null>(null);
   const dragModeRef = useRef<null | "sidebar" | "editor" | "bottom">(null);
   const isDirtyRef = useRef<boolean>(false);
   isDirtyRef.current = isDirty;
+  const allowCloseRef = useRef<boolean>(false);
 
   // 最近開いたファイル履歴
   const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(() => loadSavedRecentFiles());
@@ -415,7 +424,7 @@ export function App() {
 
   const confirmIfDirty = useCallback(
     (actionLabel: string, proceed: () => void | Promise<void>) => {
-      if (!isDirtyRef.current) {
+      if (!hasDocumentRef.current || !isDirtyRef.current) {
         void proceed();
         return;
       }
@@ -707,9 +716,55 @@ export function App() {
 
   const handleQuitApp = useCallback(() => {
     if (!isTauriRuntime()) return;
+    confirmIfDirty("TomboGCoder を終了", async () => {
+      allowCloseRef.current = true;
+      await getCurrentWindow()
+        .destroy()
+        .catch(() => {});
+    });
+  }, [confirmIfDirty]);
+
+  // ウィンドウの × ボタン / Alt+F4 / Cmd+Q で閉じようとした際も未保存警告を表示
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      const onBeforeUnload = (e: BeforeUnloadEvent) => {
+        if (hasDocumentRef.current && isDirtyRef.current) {
+          e.preventDefault();
+        }
+      };
+      window.addEventListener("beforeunload", onBeforeUnload);
+      return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    }
+
+    let active = true;
+    let unlisten: (() => void) | null = null;
+
     getCurrentWindow()
-      .close()
+      .onCloseRequested((event) => {
+        if (!active || allowCloseRef.current) return;
+        if (hasDocumentRef.current && isDirtyRef.current) {
+          event.preventDefault();
+          setUnsavedPrompt({
+            actionLabel: "TomboGCoder を終了",
+            proceed: async () => {
+              allowCloseRef.current = true;
+              await getCurrentWindow()
+                .destroy()
+                .catch(() => {});
+            },
+          });
+        }
+      })
+      .then((fn) => {
+        if (!active) fn();
+        else unlisten = fn;
+      })
       .catch(() => {});
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   }, []);
 
   const handleOpenFile = useCallback(() => {
@@ -1478,6 +1533,126 @@ export function App() {
         setBottomCollapsed((v) => !v);
         return;
       }
+
+      // ファンクションキー (F1〜F12) カスタム割り当て（ブラウザのF5リロード/F12検証も抑止）
+      if (
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (FUNCTION_KEYS as readonly string[]).includes(e.key)
+      ) {
+        e.preventDefault();
+        if (unsavedPrompt || pendingDrop || settingsOpen || csawModalOpen) {
+          return;
+        }
+        const action: FunctionKeyAction = appPreferences.functionKeys[e.key as FunctionKey];
+        switch (action) {
+          case "none":
+            break;
+          case "open_help":
+            setHelpModal((cur) => (cur === "shortcuts" ? null : "shortcuts"));
+            break;
+          case "open_settings":
+            setSettingsOpen(true);
+            break;
+          case "open_file":
+            handleOpenFile();
+            break;
+          case "save_file":
+            handleSaveFile();
+            break;
+          case "new_file":
+            handleNewFile();
+            break;
+          case "camera_fit":
+            if (hasDocumentRef.current) {
+              setCameraCommand((c) => ({ preset: "fit", seq: (c?.seq ?? 0) + 1 }));
+            }
+            break;
+          case "camera_iso":
+            if (hasDocumentRef.current) {
+              setCameraCommand((c) => ({ preset: "iso", seq: (c?.seq ?? 0) + 1 }));
+            }
+            break;
+          case "camera_top":
+            if (hasDocumentRef.current) {
+              setCameraCommand((c) => ({ preset: "top", seq: (c?.seq ?? 0) + 1 }));
+            }
+            break;
+          case "camera_front":
+            if (hasDocumentRef.current) {
+              setCameraCommand((c) => ({ preset: "front", seq: (c?.seq ?? 0) + 1 }));
+            }
+            break;
+          case "camera_right":
+            if (hasDocumentRef.current) {
+              setCameraCommand((c) => ({ preset: "right", seq: (c?.seq ?? 0) + 1 }));
+            }
+            break;
+          case "reset_views":
+            if (hasDocumentRef.current) {
+              savePaneCamerasToStorage(defaultSavedPaneCameras());
+              setCameraCommand((c) => ({ preset: "resetAll", seq: (c?.seq ?? 0) + 1 }));
+              showToast("全ビューの角度を初期位置へリセットしました");
+            }
+            break;
+          case "toggle_play":
+            if (hasDocumentRef.current) handleTogglePlay();
+            break;
+          case "rewind_sim":
+            if (hasDocumentRef.current) {
+              setIsPlaying(false);
+              setBreakReason(null);
+              setActiveSegmentIndex(0);
+            }
+            break;
+          case "toggle_measure":
+            if (hasDocumentRef.current) setToggleMeasureSeq((n) => n + 1);
+            break;
+          case "toggle_tool_width":
+            setDisplayOptions((prev) => {
+              const next = !prev.showToolWidthFill;
+              showToast(`工具径輪郭 (工具幅): ${next ? "ON" : "OFF"}`);
+              return { ...prev, showToolWidthFill: next };
+            });
+            break;
+          case "toggle_rapid":
+            setDisplayOptions((prev) => {
+              const next = !prev.showRapid;
+              showToast(`早送り (G00) 表示: ${next ? "ON" : "OFF"}`);
+              return { ...prev, showRapid: next };
+            });
+            break;
+          case "toggle_trace_clip":
+            setDisplayOptions((prev) => {
+              const next = !prev.traceClipFuture;
+              showToast(`軌跡クリップ: ${next ? "ON" : "OFF"}`);
+              return { ...prev, traceClipFuture: next };
+            });
+            break;
+          case "toggle_editor":
+            setEditorOpen((v) => !v);
+            break;
+          case "toggle_sidebar":
+            setSidebarOpen((v) => !v);
+            break;
+          case "toggle_bottom":
+            setBottomCollapsed((v) => !v);
+            break;
+          case "toggle_maximize_viewport":
+            handleToggleMaximizeViewport();
+            break;
+          case "open_csaw":
+            if (appPreferences.extCsawEnabled) {
+              setCsawModalOpen(true);
+            } else {
+              showToast("C-SAW 拡張機能は環境設定で無効になっています");
+            }
+            break;
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -1514,6 +1689,10 @@ export function App() {
     handleSaveAsFile,
     handleCloseDocument,
     handleTogglePlay,
+    handleToggleMaximizeViewport,
+    showToast,
+    appPreferences.functionKeys,
+    appPreferences.extCsawEnabled,
     effectiveResult,
     csawModalOpen,
     settingsOpen,
@@ -1964,6 +2143,7 @@ export function App() {
                 isViewportMaximized={isViewportMaximized}
                 onToggleMaximizeViewport={handleToggleMaximizeViewport}
                 cameraCommand={cameraCommand}
+                toggleMeasureSeq={toggleMeasureSeq}
               />
             </div>
           </div>
@@ -2051,7 +2231,12 @@ export function App() {
         />
       )}
       {helpModal && (
-        <HelpModal mode={helpModal} isMac={isMac} onClose={() => setHelpModal(null)} />
+        <HelpModal
+          mode={helpModal}
+          isMac={isMac}
+          functionKeys={appPreferences.functionKeys}
+          onClose={() => setHelpModal(null)}
+        />
       )}
       <SettingsModal
         open={settingsOpen}
@@ -2061,6 +2246,7 @@ export function App() {
         onResetPreferences={() => {
           setAppPreferences({ ...DEFAULT_APP_PREFERENCES });
           setWatchExternal(DEFAULT_APP_PREFERENCES.defaultWatchExternal);
+          void setSingleInstanceEnabled(DEFAULT_APP_PREFERENCES.singleInstance).catch(() => {});
           handleChangeEditorFontSize(13);
           handleChangePlaybackSpeed(30);
           showToast("アプリ環境設定を初期値に戻しました");

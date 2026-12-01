@@ -1,5 +1,104 @@
 export type ViewportBgTheme = "dark_slate" | "deep_navy" | "pitch_black" | "cad_gray";
 
+export const FUNCTION_KEYS = [
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5",
+  "F6",
+  "F7",
+  "F8",
+  "F9",
+  "F10",
+  "F11",
+  "F12",
+] as const;
+
+export type FunctionKey = (typeof FUNCTION_KEYS)[number];
+
+export type FunctionKeyAction =
+  | "none"
+  | "open_help"
+  | "open_settings"
+  | "open_file"
+  | "save_file"
+  | "new_file"
+  | "camera_fit"
+  | "camera_iso"
+  | "camera_top"
+  | "camera_front"
+  | "camera_right"
+  | "reset_views"
+  | "toggle_play"
+  | "rewind_sim"
+  | "toggle_measure"
+  | "toggle_tool_width"
+  | "toggle_rapid"
+  | "toggle_trace_clip"
+  | "toggle_editor"
+  | "toggle_sidebar"
+  | "toggle_bottom"
+  | "toggle_maximize_viewport"
+  | "open_csaw";
+
+export type FunctionKeyMap = Record<FunctionKey, FunctionKeyAction>;
+
+export const FUNCTION_KEY_ACTION_OPTIONS: ReadonlyArray<{
+  value: FunctionKeyAction;
+  label: string;
+  group: string;
+}> = [
+  { value: "none", label: "（割り当てなし）", group: "なし" },
+  { value: "open_help", label: "ショートカット & ヘルプを開く", group: "一般" },
+  { value: "open_settings", label: "環境設定を開く", group: "一般" },
+  { value: "open_file", label: "NC ファイルを開く", group: "ファイル" },
+  { value: "save_file", label: "上書き保存", group: "ファイル" },
+  { value: "new_file", label: "新規 NC 作成", group: "ファイル" },
+  { value: "camera_fit", label: "3Dビュー 全体表示 (フィット)", group: "3D視点" },
+  { value: "camera_top", label: "平面図 (XY) へ切替", group: "3D視点" },
+  { value: "camera_front", label: "正面図 (XZ) へ切替", group: "3D視点" },
+  { value: "camera_right", label: "右側面図 (YZ) へ切替", group: "3D視点" },
+  { value: "camera_iso", label: "等角図 (ISO) へ切替", group: "3D視点" },
+  { value: "reset_views", label: "全ビュー角度を初期位置へリセット", group: "3D視点" },
+  { value: "toggle_play", label: "トレース再生 / 一時停止", group: "シミュレーション" },
+  { value: "rewind_sim", label: "トレースを全景 (0) へ戻す", group: "シミュレーション" },
+  { value: "toggle_measure", label: "連続チェーン計測 ON / OFF", group: "検証ツール" },
+  { value: "toggle_tool_width", label: "工具径輪郭 (工具幅) 表示 ON / OFF", group: "検証ツール" },
+  { value: "toggle_rapid", label: "早送り (G00) 表示 ON / OFF", group: "検証ツール" },
+  { value: "toggle_trace_clip", label: "軌跡クリップ (未来パス非表示) 切替", group: "検証ツール" },
+  { value: "toggle_editor", label: "NC エディタ表示切替", group: "画面レイアウト" },
+  { value: "toggle_sidebar", label: "左サイドバー表示切替", group: "画面レイアウト" },
+  { value: "toggle_bottom", label: "下部パネル表示切替", group: "画面レイアウト" },
+  { value: "toggle_maximize_viewport", label: "3Dビュー全画面表示切替", group: "画面レイアウト" },
+  { value: "open_csaw", label: "C-SAW Gコード生成 (拡張機能) を開く", group: "拡張機能" },
+];
+
+export const DEFAULT_FUNCTION_KEY_MAP: FunctionKeyMap = {
+  F1: "open_help",
+  F2: "camera_fit",
+  F3: "camera_top",
+  F4: "camera_iso",
+  F5: "toggle_play",
+  F6: "rewind_sim",
+  F7: "toggle_measure",
+  F8: "toggle_tool_width",
+  F9: "toggle_rapid",
+  F10: "toggle_editor",
+  F11: "toggle_maximize_viewport",
+  F12: "open_csaw",
+};
+
+export function isValidFunctionKeyAction(v: unknown): v is FunctionKeyAction {
+  return (
+    typeof v === "string" && FUNCTION_KEY_ACTION_OPTIONS.some((opt) => opt.value === v)
+  );
+}
+
+export function getFunctionKeyActionLabel(action: FunctionKeyAction): string {
+  return FUNCTION_KEY_ACTION_OPTIONS.find((opt) => opt.value === action)?.label ?? action;
+}
+
 export interface AppPreferences {
   // 3D ビューポート操作・慣性
   enableCameraInertia: boolean;
@@ -28,7 +127,9 @@ export interface AppPreferences {
 
   // 一般・システム・拡張機能
   autoCheckUpdate: boolean;
+  singleInstance: boolean;
   extCsawEnabled: boolean;
+  functionKeys: FunctionKeyMap;
 }
 
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
@@ -53,7 +154,9 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultWatchExternal: true,
 
   autoCheckUpdate: true,
+  singleInstance: true,
   extCsawEnabled: true,
+  functionKeys: { ...DEFAULT_FUNCTION_KEY_MAP },
 };
 
 export interface ViewportBgPreset {

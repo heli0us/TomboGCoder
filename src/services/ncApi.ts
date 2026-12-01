@@ -285,3 +285,15 @@ export async function applyFileAssociations(
     unregister,
   });
 }
+
+/** 複数起動禁止（単一インスタンス）設定を取得 */
+export async function getSingleInstanceEnabled(): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("get_single_instance_enabled");
+}
+
+/** 複数起動禁止（単一インスタンス）設定を Rust ランタイム設定ファイルへ保存 */
+export async function setSingleInstanceEnabled(enabled: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return enabled;
+  return invoke<boolean>("set_single_instance_enabled", { enabled });
+}

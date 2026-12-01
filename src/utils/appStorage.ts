@@ -20,7 +20,11 @@ import { repairReplaceBatches } from "./replaceEngine";
 import {
   type AppPreferences,
   DEFAULT_APP_PREFERENCES,
+  DEFAULT_FUNCTION_KEY_MAP,
+  FUNCTION_KEYS,
+  type FunctionKeyMap,
   type ViewportBgTheme,
+  isValidFunctionKeyAction,
 } from "../types/preferences";
 
 export const APP_PREFERENCES_STORAGE_KEY = "tombo_gcoder_app_preferences_v1";
@@ -166,10 +170,26 @@ export function loadSavedAppPreferences(): AppPreferences {
         typeof p.autoCheckUpdate === "boolean"
           ? p.autoCheckUpdate
           : DEFAULT_APP_PREFERENCES.autoCheckUpdate,
+      singleInstance:
+        typeof p.singleInstance === "boolean"
+          ? p.singleInstance
+          : DEFAULT_APP_PREFERENCES.singleInstance,
       extCsawEnabled:
         typeof p.extCsawEnabled === "boolean"
           ? p.extCsawEnabled
           : DEFAULT_APP_PREFERENCES.extCsawEnabled,
+      functionKeys: (() => {
+        const merged: FunctionKeyMap = { ...DEFAULT_FUNCTION_KEY_MAP };
+        if (p.functionKeys && typeof p.functionKeys === "object") {
+          for (const fk of FUNCTION_KEYS) {
+            const val = p.functionKeys[fk];
+            if (isValidFunctionKeyAction(val)) {
+              merged[fk] = val;
+            }
+          }
+        }
+        return merged;
+      })(),
     };
   } catch {
     return { ...DEFAULT_APP_PREFERENCES };

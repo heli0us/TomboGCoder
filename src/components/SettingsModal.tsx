@@ -22,17 +22,24 @@ import {
   type FileAssociationStatus,
   applyFileAssociations,
   getFileAssociations,
+  getSingleInstanceEnabled,
   isTauriRuntime,
+  setSingleInstanceEnabled,
 } from "../services/ncApi";
 import type { DisplayOptions } from "../types/nc";
 import {
   type AppPreferences,
   DEFAULT_APP_PREFERENCES,
+  DEFAULT_FUNCTION_KEY_MAP,
+  FUNCTION_KEYS,
+  FUNCTION_KEY_ACTION_OPTIONS,
+  type FunctionKey,
+  type FunctionKeyAction,
   VIEWPORT_BG_PRESETS,
   VIEWPORT_FEEL_PRESETS,
 } from "../types/preferences";
 
-export type SettingsCategory = "viewport" | "playback" | "editor" | "general";
+export type SettingsCategory = "viewport" | "playback" | "editor" | "shortcuts" | "general";
 
 interface SettingsModalProps {
   open: boolean;
@@ -70,7 +77,8 @@ const CATEGORIES: ReadonlyArray<{
   { id: "viewport", label: "3D ビューポート", desc: "慣性・感度・背景", icon: Box },
   { id: "playback", label: "再生・シークバー", desc: "速度・補間・工具", icon: PlayCircle },
   { id: "editor", label: "エディタ・ファイル", desc: "文字・折り返し・保存", icon: FileCode2 },
-  { id: "general", label: "一般・データ管理", desc: "更新・初期化", icon: SlidersHorizontal },
+  { id: "shortcuts", label: "ファンクションキー", desc: "F1〜F12 割り当て", icon: Keyboard },
+  { id: "general", label: "一般・データ管理", desc: "複数起動・関連付け", icon: SlidersHorizontal },
 ];
 
 // dampingFactor (小さいほど強慣性) ⇔ UI 表示用 0..100% (大きいほど強慣性) 変換
@@ -252,11 +260,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [assocMessage, setAssocMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(
     null,
   );
+  const [singleInstanceNotice, setSingleInstanceNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open || !isTauriRuntime()) return;
     let cancelled = false;
     setAssocMessage(null);
+    setSingleInstanceNotice(null);
     getFileAssociations(ASSOCIATABLE_NC_EXTENSIONS)
       .then((st) => {
         if (cancelled) return;
@@ -266,10 +276,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .catch(() => {
         // ignore
       });
+    getSingleInstanceEnabled()
+      .then((enabled) => {
+        if (cancelled) return;
+        if (enabled !== preferences.singleInstance) {
+          onUpdatePreferences({ singleInstance: enabled });
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  const handleToggleSingleInstance = async (next: boolean) => {
+    onUpdatePreferences({ singleInstance: next });
+    try {
+      await setSingleInstanceEnabled(next);
+      setSingleInstanceNotice(
+        next
+          ? "複数起動の禁止を有効にしました（次回起動から反映されます）"
+          : "複数起動を許可しました（次回起動から反映されます）",
+      );
+    } catch (err) {
+      setSingleInstanceNotice(`設定保存エラー: ${String(err)}`);
+    }
+  };
+
+  const handleChangeFunctionKey = (fk: FunctionKey, action: FunctionKeyAction) => {
+    onUpdatePreferences({
+      functionKeys: {
+        ...preferences.functionKeys,
+        [fk]: action,
+      },
+    });
+  };
 
   const toggleExtSelection = (ext: string) => {
     setAssocMessage(null);
@@ -371,10 +415,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         defaultWatchExternal: DEFAULT_APP_PREFERENCES.defaultWatchExternal,
       });
       onChangeEditorFontSize(13);
+    } else if (category === "shortcuts") {
+      onUpdatePreferences({
+        functionKeys: { ...DEFAULT_FUNCTION_KEY_MAP },
+      });
     } else {
       onUpdatePreferences({
         autoCheckUpdate: DEFAULT_APP_PREFERENCES.autoCheckUpdate,
+        singleInstance: DEFAULT_APP_PREFERENCES.singleInstance,
       });
+      void setSingleInstanceEnabled(DEFAULT_APP_PREFERENCES.singleInstance).catch(() => {});
     }
   };
 
@@ -972,13 +1022,106 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </section>
             )}
 
-            {/* ==================== 4. 一般・データ管理 ==================== */}
+            {/* ==================== 4. ファンクションキー (F1〜F12) ==================== */}
+            {showSection("shortcuts") && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[12px] font-semibold text-[#7dd3fc] flex items-center gap-1.5">
+                    <Keyboard className="w-3.5 h-3.5" />
+                    ファンクションキー割り当て (F1〜F12)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdatePreferences({ functionKeys: { ...DEFAULT_FUNCTION_KEY_MAP } })
+                    }
+                    className="text-[10.5px] text-[#94a3b8] hover:text-white flex items-center gap-1 transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    既定に戻す
+                  </button>
+                </div>
+
+                {matches("ファンクション キー f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 ショートカット 割り当て") && (
+                  <div className="space-y-2">
+                    <p className="text-[10.5px] text-[#8b95a7] leading-relaxed">
+                      各ファンクションキーを押したときに実行する機能を自由に割り当てられます（エディタ編集中でも即座に反応します）。
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {FUNCTION_KEYS.map((fk) => {
+                        const currentAction = preferences.functionKeys[fk];
+                        const isModified = currentAction !== DEFAULT_FUNCTION_KEY_MAP[fk];
+                        return (
+                          <div
+                            key={fk}
+                            className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d]"
+                          >
+                            <kbd className="w-10 py-1 rounded-md bg-[#12151e] border border-[#323a4c] text-center font-mono text-[11px] font-semibold text-[#7dd3fc] shrink-0 shadow-inner">
+                              {fk}
+                            </kbd>
+                            <select
+                              value={currentAction}
+                              onChange={(e) =>
+                                handleChangeFunctionKey(fk, e.target.value as FunctionKeyAction)
+                              }
+                              className="flex-1 min-w-0 px-2 py-1 rounded bg-[#14171f] border border-[#2d3446] focus:border-[#38bdf8] focus:outline-none text-[11px] text-[#e2e8f0]"
+                            >
+                              {FUNCTION_KEY_ACTION_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!isModified}
+                              onClick={() =>
+                                handleChangeFunctionKey(fk, DEFAULT_FUNCTION_KEY_MAP[fk])
+                              }
+                              title="このキーを初期値へ戻す"
+                              className={`p-1 rounded shrink-0 transition-colors ${
+                                isModified
+                                  ? "text-[#94a3b8] hover:text-white hover:bg-[#2b3140]"
+                                  : "text-[#3a4152] cursor-default"
+                              }`}
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* ==================== 5. 一般・データ管理 ==================== */}
             {showSection("general") && (
               <section className="space-y-3">
                 <h3 className="text-[12px] font-semibold text-[#7dd3fc] flex items-center gap-1.5">
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   一般・データ管理
                 </h3>
+
+                {matches("複数 起動 禁止 二重 単一 インスタンス ウィンドウ") && (
+                  <div className="space-y-1.5">
+                    <SettingRow
+                      title="複数起動を禁止する（単一インスタンス）"
+                      description="起動中に別ファイルをダブルクリックやショートカットへ D&D した際、ウィンドウを増やさず既存ウィンドウで開きます（変更は次回起動から反映）"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.singleInstance}
+                        onChange={(v) => void handleToggleSingleInstance(v)}
+                      />
+                    </SettingRow>
+                    {singleInstanceNotice && (
+                      <div className="text-[10.5px] px-2.5 py-1 rounded bg-[#0c4a6e]/35 border border-[#38bdf8]/40 text-[#bae6fd]">
+                        {singleInstanceNotice}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {matches("拡張 プラグイン c-saw csaw ノコ gコード 生成 右クリック") && (
                   <SettingRow

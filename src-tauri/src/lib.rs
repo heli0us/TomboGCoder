@@ -26,6 +26,82 @@ struct SavedWindowState {
     maximized: bool,
 }
 
+/// Rust 起動時に参照するランタイム設定（単一インスタンス制御など）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeSettings {
+    #[serde(default = "default_single_instance")]
+    single_instance: bool,
+}
+
+fn default_single_instance() -> bool {
+    true
+}
+
+impl Default for RuntimeSettings {
+    fn default() -> Self {
+        Self {
+            single_instance: true,
+        }
+    }
+}
+
+/// Builder 初期化前でも参照できるよう、OS 標準の設定ディレクトリ配下の runtime-settings.json パスを解決
+fn pre_init_runtime_settings_path() -> Option<PathBuf> {
+    const IDENTIFIER: &str = "com.tombogcoder.app";
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join(IDENTIFIER)
+                .join("runtime-settings.json"),
+        )
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let appdata = std::env::var_os("APPDATA")?;
+        Some(
+            PathBuf::from(appdata)
+                .join(IDENTIFIER)
+                .join("runtime-settings.json"),
+        )
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(base.join(IDENTIFIER).join("runtime-settings.json"))
+    }
+}
+
+fn runtime_settings_file_path(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(dir) = app.path().app_config_dir() {
+        let _ = fs::create_dir_all(&dir);
+        return Some(dir.join("runtime-settings.json"));
+    }
+    pre_init_runtime_settings_path()
+}
+
+fn load_runtime_settings(path: &Path) -> RuntimeSettings {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|txt| serde_json::from_str::<RuntimeSettings>(&txt).ok())
+        .unwrap_or_default()
+}
+
+fn save_runtime_settings(path: &Path, settings: &RuntimeSettings) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string_pretty(settings)
+        .map_err(|e| format!("設定シリアライズエラー: {}", e))?;
+    fs::write(path, json).map_err(|e| format!("設定書込エラー: {}", e))
+}
+
 fn window_state_file_path(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_config_dir().ok()?;
     let _ = fs::create_dir_all(&dir);
@@ -98,6 +174,25 @@ struct PendingOpenFileState {
 #[tauri::command]
 fn take_pending_open_file(state: State<'_, PendingOpenFileState>) -> Option<String> {
     state.path.lock().ok().and_then(|mut g| g.take())
+}
+
+/// 複数起動禁止（単一インスタンス）設定の現在値を取得する
+#[tauri::command]
+fn get_single_instance_enabled(app: AppHandle) -> bool {
+    runtime_settings_file_path(&app)
+        .map(|p| load_runtime_settings(&p).single_instance)
+        .unwrap_or(true)
+}
+
+/// 複数起動禁止（単一インスタンス）設定を保存する（次回起動から反映）
+#[tauri::command]
+fn set_single_instance_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let path = runtime_settings_file_path(&app)
+        .ok_or_else(|| "設定保存先ディレクトリを解決できませんでした。".to_string())?;
+    let mut current = load_runtime_settings(&path);
+    current.single_instance = enabled;
+    save_runtime_settings(&path, &current)?;
+    Ok(current.single_instance)
 }
 
 /// 現在のOS・拡張子ごとのファイル関連付け状態を取得する
@@ -370,11 +465,35 @@ M99
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial_open_file = file_assoc::extract_startup_file_from_args();
-    let app = tauri::Builder::default()
+    let runtime_settings = pre_init_runtime_settings_path()
+        .map(|p| load_runtime_settings(&p))
+        .unwrap_or_default();
+
+    let mut builder = tauri::Builder::default()
         .manage(WatchState::default())
         .manage(PendingOpenFileState {
             path: Mutex::new(initial_open_file),
-        })
+        });
+
+    // 「複数起動を禁止する（単一インスタンス）」が有効なとき、2つ目の起動を既存ウィンドウへ集約
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if runtime_settings.single_instance {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            if let Some(path_str) = file_assoc::extract_file_from_args(&argv) {
+                if let Ok(mut guard) = app.state::<PendingOpenFileState>().path.lock() {
+                    *guard = Some(path_str.clone());
+                }
+                let _ = app.emit("open-file-request", path_str);
+            }
+        }));
+    }
+
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -455,6 +574,8 @@ pub fn run() {
             get_sample_nc,
             get_macro_sample_nc,
             take_pending_open_file,
+            get_single_instance_enabled,
+            set_single_instance_enabled,
             get_file_associations,
             apply_file_associations,
         ])

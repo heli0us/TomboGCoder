@@ -1,14 +1,26 @@
 import React from "react";
 import { Cpu, FileCode2, Keyboard, Mouse, X } from "lucide-react";
 import pkg from "../../package.json";
+import {
+  DEFAULT_FUNCTION_KEY_MAP,
+  FUNCTION_KEYS,
+  type FunctionKeyMap,
+  getFunctionKeyActionLabel,
+} from "../types/preferences";
 
 interface HelpModalProps {
   mode: "shortcuts" | "about";
   isMac: boolean;
+  functionKeys?: FunctionKeyMap;
   onClose: () => void;
 }
 
-export const HelpModal: React.FC<HelpModalProps> = ({ mode, isMac, onClose }) => {
+export const HelpModal: React.FC<HelpModalProps> = ({
+  mode,
+  isMac,
+  functionKeys = DEFAULT_FUNCTION_KEY_MAP,
+  onClose,
+}) => {
   const mod = isMac ? "⌘" : "Ctrl+";
 
   return (
@@ -129,6 +141,36 @@ export const HelpModal: React.FC<HelpModalProps> = ({ mode, isMac, onClose }) =>
                     </div>
                   ))}
                 </div>
+              </div>
+            </section>
+
+            {/* ファンクションキー (F1〜F12) 現在の割り当て一覧 */}
+            <section className="md:col-span-2 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#9cdcfe] flex items-center gap-1.5">
+                  <Keyboard className="w-3.5 h-3.5" /> ファンクションキー割り当て (環境設定から変更可)
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5">
+                {FUNCTION_KEYS.map((fk) => {
+                  const action = functionKeys[fk];
+                  const isNone = action === "none";
+                  return (
+                    <div
+                      key={fk}
+                      className={`px-2 py-1.5 rounded-md bg-[#1e1e1e] border border-[#2f2f32] flex items-center gap-2 min-w-0 ${
+                        isNone ? "opacity-50" : ""
+                      }`}
+                    >
+                      <kbd className="px-1.5 py-0.5 rounded bg-[#2d2d30] border border-[#3c3c3c] font-mono text-[10.5px] font-semibold text-[#7dd3fc] shrink-0 w-9 text-center">
+                        {fk}
+                      </kbd>
+                      <span className="text-[11px] text-[#cbd5e1] truncate">
+                        {getFunctionKeyActionLabel(action)}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </section>
           </div>

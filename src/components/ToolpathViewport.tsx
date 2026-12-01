@@ -85,6 +85,7 @@ interface ToolpathViewportProps {
   isViewportMaximized: boolean;
   onToggleMaximizeViewport: () => void;
   cameraCommand: { preset: CameraPreset | "fit" | "fitAll" | "resetAll"; seq: number } | null;
+  toggleMeasureSeq?: number;
 }
 
 interface PathBufferHandles {
@@ -140,6 +141,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   isViewportMaximized,
   onToggleMaximizeViewport,
   cameraCommand,
+  toggleMeasureSeq = 0,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -229,6 +231,23 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const appPrefsRef = useRef<AppPreferences>(appPreferences);
   appPrefsRef.current = appPreferences;
+
+  // ファンクションキー等から外部トリガーで計測モードを ON/OFF
+  const prevMeasureSeqRef = useRef(toggleMeasureSeq);
+  useEffect(() => {
+    if (toggleMeasureSeq === prevMeasureSeqRef.current) return;
+    prevMeasureSeqRef.current = toggleMeasureSeq;
+    setMeasureMode((prev) => {
+      if (prev) {
+        setMeasurePoints([]);
+        setSnapHover(null);
+        setMeasureHoverSeg(null);
+      } else {
+        setZoomBox(null);
+      }
+      return !prev;
+    });
+  }, [toggleMeasureSeq]);
 
   // 設定画面で「左ドラッグの既定操作」が変更されたら即座に反映（窓ズーム中は維持）
   const prevDefaultNavRef = useRef(appPreferences.defaultNavMode);

@@ -40,14 +40,10 @@ pub fn sanitize_ext(raw: &str) -> Option<String> {
     Some(trimmed)
 }
 
-/// 起動時のコマンドライン引数から開くべき実在ファイルパスを抽出する
-/// （ショートカットへのドラッグ＆ドロップや関連付けダブルクリック起動に対応）
-pub fn extract_startup_file_from_args() -> Option<String> {
-    for raw_arg in std::env::args_os().skip(1) {
-        let Some(arg_str) = raw_arg.to_str() else {
-            continue;
-        };
-        let cleaned = arg_str.trim().trim_matches('"');
+/// 引数スライス（起動時引数・単一インスタンスの2つ目引数）から開くべき実在ファイルパスを抽出する
+pub fn extract_file_from_args<S: AsRef<str>>(args: &[S]) -> Option<String> {
+    for raw_arg in args.iter().skip(1) {
+        let cleaned = raw_arg.as_ref().trim().trim_matches('"');
         if cleaned.is_empty() || cleaned.starts_with('-') {
             continue;
         }
@@ -61,6 +57,15 @@ pub fn extract_startup_file_from_args() -> Option<String> {
         }
     }
     None
+}
+
+/// 起動時のコマンドライン引数から開くべき実在ファイルパスを抽出する
+/// （ショートカットへのドラッグ＆ドロップや関連付けダブルクリック起動に対応）
+pub fn extract_startup_file_from_args() -> Option<String> {
+    let args: Vec<String> = std::env::args_os()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    extract_file_from_args(&args)
 }
 
 fn current_exe_string() -> String {

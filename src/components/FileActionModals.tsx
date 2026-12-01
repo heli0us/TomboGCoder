@@ -29,8 +29,14 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
   onCancel,
 }) => {
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-[#252526] border border-[#3c3c3c] rounded-lg shadow-2xl overflow-hidden text-xs">
+    <div
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
+      onClick={onCancel}
+    >
+      <div
+        className="w-full max-w-md bg-[#252526] border border-[#f59e0b]/60 rounded-lg shadow-2xl overflow-hidden text-xs"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="px-4 py-3 border-b border-[#323233] flex items-center justify-between">
           <div className="flex items-center gap-2 font-semibold text-[#f1f5f9] text-[13px]">
             <AlertTriangle className="w-4 h-4 text-[#fbbf24]" />
