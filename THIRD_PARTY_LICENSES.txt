@@ -48,5 +48,5 @@ All dependencies use permissive licenses (MIT, Apache-2.0, ISC).
 Trademarks Notice
 ----------------------------------------------------------------------
 All company names, product names, and standards mentioned in this
-software (such as FANUC, MIFES, AutoCAD, etc.) are trademarks or
+software (such as FANUC, MIFES, etc.) are trademarks or
 registered trademarks of their respective owners.

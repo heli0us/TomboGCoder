@@ -92,7 +92,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
             <section className="space-y-3">
               <div className="space-y-2">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#9cdcfe] flex items-center gap-1.5">
-                  <Mouse className="w-3.5 h-3.5" /> 3Dビュー操作 (AutoCAD準拠)
+                  <Mouse className="w-3.5 h-3.5" /> 3Dビュー操作 (CAD標準)
                 </h3>
                 <div className="bg-[#1e1e1e] border border-[#2f2f32] rounded-md divide-y divide-[#2a2a2c]">
                   {(
@@ -234,7 +234,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
                 <div>encoding_rs — Apache-2.0 / MIT</div>
               </div>
               <p className="text-[10.5px] text-[#858585] leading-relaxed pt-1 border-t border-[#2b2b2e]">
-                ※ 本ソフトウェア内に記載されている会社名・製品名・規格名（FANUC、MIFES、AutoCAD 等）は、各社の商標または登録商標です。
+                ※ 本ソフトウェア内に記載されている会社名・製品名・規格名（FANUC、MIFES 等）は、各社の商標または登録商標です。
               </p>
             </div>
           </div>

@@ -269,7 +269,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
 
       {/* 上部フローティング HUD：狭い幅でも重ならないフレックス配置 */}
       <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-2">
-        {/* 左グループ：AutoCAD操作モード & クイック検証ツール */}
+        {/* 左グループ：操作モード & クイック検証ツール */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-1 bg-[#1f2126]/90 border border-[#32363f] rounded-md px-1.5 py-1 text-[11px] shadow-md backdrop-blur-md">
           {(
             [
@@ -494,7 +494,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
         {helpOpen && (
           <div className="absolute bottom-8 right-0 w-72 bg-[#1c1d21]/95 border border-[#32363f] rounded-md shadow-2xl p-2.5 text-[11px] backdrop-blur-md">
             <div className="text-[10.5px] font-semibold text-[#9cdcfe] uppercase tracking-wider border-b border-[#2c2f38] pb-1 mb-1.5">
-              ビュー操作 (AutoCAD風) & ショートカット
+              ビュー操作 &amp; ショートカット
             </div>
             <div className="grid grid-cols-[118px_1fr] gap-y-1 gap-x-2 text-[10.5px]">
               <span className="font-mono text-[#cbd5e1]">ホイール上下</span>
