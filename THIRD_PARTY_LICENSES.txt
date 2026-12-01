@@ -1,0 +1,52 @@
+TomboGCoder — Third-Party Open Source Licenses
+==============================================
+
+TomboGCoder uses the following open-source software components.
+All dependencies use permissive licenses (MIT, Apache-2.0, ISC).
+
+1. Tauri v2 & Tauri Plugins (@tauri-apps/api, plugin-dialog, plugin-updater, plugin-process, plugin-single-instance)
+   License: MIT OR Apache-2.0
+   Copyright (c) Tauri Programme within The Commons Conservancy
+   https://tauri.app/
+
+2. React & React DOM
+   License: MIT
+   Copyright (c) Meta Platforms, Inc. and affiliates.
+   https://react.dev/
+
+3. Three.js
+   License: MIT
+   Copyright (c) 2010-2025 three.js authors
+   https://threejs.org/
+
+4. CodeMirror 6 (@codemirror/state, @codemirror/view, @codemirror/search, @codemirror/language, @lezer/highlight)
+   License: MIT
+   Copyright (C) 2018-2025 by Marijn Haverbeke and others
+   https://codemirror.net/
+
+5. Tailwind CSS
+   License: MIT
+   Copyright (c) Tailwind Labs, Inc.
+   https://tailwindcss.com/
+
+6. Lucide Icons (lucide-react)
+   License: ISC
+   Copyright (c) Lucide Contributors
+   https://lucide.dev/
+
+7. Serde & serde_json
+   License: MIT OR Apache-2.0
+   Copyright (c) Serde Developers
+   https://serde.rs/
+
+8. encoding_rs
+   License: Apache-2.0 OR MIT
+   Copyright (c) Mozilla Foundation
+   https://github.com/hsivonen/encoding_rs
+
+----------------------------------------------------------------------
+Trademarks Notice
+----------------------------------------------------------------------
+All company names, product names, and standards mentioned in this
+software (such as FANUC, MIFES, AutoCAD, etc.) are trademarks or
+registered trademarks of their respective owners.

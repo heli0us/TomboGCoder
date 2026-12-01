@@ -1,6 +1,6 @@
 # TomboGCoder
 
-株式会社システムアイ製「NC Viewer」をベンチマークとした、**FANUC 3軸マシニングセンタ向けデスクトップ NCビューア＆事前検証アプリ**（macOS / Windows 両対応）。
+**FANUC 3軸マシニングセンタ向けデスクトップ NCビューア＆事前検証アプリ**（macOS / Windows 両対応）。
 
 ## 主な機能（Phase 1 + Phase 2 実装済み）
 - **VS Code風ダークUI**：アクティビティバー／サイドバー／CodeMirror 6 エディタ／Three.js 3Dビューポート／ボトムパネル／ステータスバー

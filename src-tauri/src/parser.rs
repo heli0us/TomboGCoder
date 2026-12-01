@@ -20,7 +20,7 @@ pub struct NcBlock {
     pub comments: Vec<String>,
 }
 
-/// コメントから自動抽出したメタ情報（システムアイ NC Viewer 形式含む）
+/// コメントから自動抽出したメタ情報（INIT / T= / D= OFFSET= 形式含む）
 #[derive(Debug, Default)]
 pub struct ExtractedHints {
     /// T番号 -> 工具直径 (mm)
@@ -402,7 +402,7 @@ fn parse_leading_number(s: &str) -> Option<f64> {
 }
 
 /// ブロック列全体から工具情報・D番号オフセット・初期座標のコメントヒントを収集する
-/// システムアイ NC Viewer 書式:
+/// 対応する主なコメント書式:
 /// - `(INIT=X0.Y0.Z50.)`
 /// - `(T=1 DIA=10. NAME=EMS)`
 /// - `(D=1 OFFSET=2.7)` (半径オフセット -> 直径 5.4mm)

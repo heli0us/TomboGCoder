@@ -849,7 +849,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </div>
 
-          {/* VS Code 本家風レイアウト切替3連ボタン */}
+          {/* レイアウト切替3連ボタン */}
           <div className="flex items-center gap-0.5 bg-[#222224] border border-[#323234] rounded p-0.5">
             <button
               onClick={onToggleSidebar}

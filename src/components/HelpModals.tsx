@@ -1,5 +1,5 @@
 import React from "react";
-import { Cpu, FileCode2, Keyboard, Mouse, X } from "lucide-react";
+import { AlertTriangle, Cpu, FileCode2, Keyboard, Mouse, Scale, X } from "lucide-react";
 import pkg from "../../package.json";
 import {
   DEFAULT_FUNCTION_KEY_MAP,
@@ -175,9 +175,9 @@ export const HelpModal: React.FC<HelpModalProps> = ({
             </section>
           </div>
         ) : (
-          <div className="p-5 space-y-4 text-[#cbd5e1]">
+          <div className="p-5 space-y-3.5 text-[#cbd5e1] max-h-[72vh] overflow-y-auto">
             <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-lg bg-[#094771]/60 border border-[#38bdf8]/40 flex items-center justify-center">
+              <div className="w-11 h-11 rounded-lg bg-[#094771]/60 border border-[#38bdf8]/40 flex items-center justify-center shrink-0">
                 <FileCode2 className="w-6 h-6 text-[#38bdf8]" />
               </div>
               <div>
@@ -208,8 +208,34 @@ export const HelpModal: React.FC<HelpModalProps> = ({
               </ul>
             </div>
 
-            <div className="text-[11px] text-[#787878] font-mono">
-              Powered by Tauri v2 + Rust Core + React 19 + Three.js + CodeMirror 6
+            {/* 安全・免責事項 */}
+            <div className="bg-[#2c2115]/60 border border-[#f59e0b]/35 rounded-md p-3 space-y-1.5 text-[11px]">
+              <div className="font-semibold text-[#fbbf24] flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> 安全・免責事項
+              </div>
+              <p className="text-[#e2d5c3] leading-relaxed">
+                本ソフトウェアは NC プログラムの事前確認・可視化を支援するための補助ツールであり、実機 CNC 制御装置のすべてのオプション機能・治具やホルダとの干渉・加工結果を保証するものではありません。実加工前には必ず実機でのドライランやシングルブロック確認を行ってください。本ソフトウェアの利用により生じたいかなる損害についても、開発者は責任を負いかねます。
+              </p>
+            </div>
+
+            {/* OSS ライセンス & 商標表記 */}
+            <div className="bg-[#1e1e1e] border border-[#2f2f32] rounded-md p-3 space-y-2 text-[11px]">
+              <div className="font-semibold text-[#9cdcfe] flex items-center gap-1.5">
+                <Scale className="w-3.5 h-3.5 shrink-0" /> オープンソースライセンス &amp; 商標表記
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[10.5px] text-[#94a3b8]">
+                <div>Tauri v2 — MIT / Apache-2.0</div>
+                <div>React 19 — MIT</div>
+                <div>Three.js — MIT</div>
+                <div>CodeMirror 6 — MIT</div>
+                <div>Tailwind CSS — MIT</div>
+                <div>Lucide Icons — ISC</div>
+                <div>Serde / serde_json — MIT / Apache-2.0</div>
+                <div>encoding_rs — Apache-2.0 / MIT</div>
+              </div>
+              <p className="text-[10.5px] text-[#858585] leading-relaxed pt-1 border-t border-[#2b2b2e]">
+                ※ 本ソフトウェア内に記載されている会社名・製品名・規格名（FANUC、MIFES、AutoCAD 等）は、各社の商標または登録商標です。
+              </p>
             </div>
           </div>
         )}

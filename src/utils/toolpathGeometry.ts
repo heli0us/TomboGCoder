@@ -1036,7 +1036,7 @@ export function buildClippedToolWidthLines(
   return { activeLine, dimLine, vertsBefore, vertsAfter };
 }
 
-/** 切削パスから本家風の工具外周輪郭線（左右オフセット線＋外角円弧＋端点半円／穴底円）を構築 */
+/** 切削パスから工具外周輪郭線（左右オフセット線＋外角円弧＋端点半円／穴底円）を構築 */
 export function buildToolWidthFillMesh(
   segments: PathSegment[],
   colorByTool: boolean,
