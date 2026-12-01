@@ -18,6 +18,7 @@ import {
   type MeasureLabelMode,
   type OutlineRole,
   type SnapPoint,
+  buildClippedToolWidthLines,
   buildOriginUcsGizmo,
   buildToolWidthFillMesh,
   createMeasureLabelSprite,
@@ -50,8 +51,10 @@ import {
   cameraPresetToPaneAngle,
   computeFitCameraMetrics,
   computeLayoutPaneRects,
+  computeOrthoFitMetrics,
   defaultSavedPaneCameras,
   getPresetDirection,
+  isOrthographicAngle,
   loadSavedPaneCameras,
   savePaneCamerasToStorage,
 } from "../utils/viewportCameras";
@@ -93,15 +96,27 @@ interface PathBufferHandles {
   cutDimLine: THREE.LineSegments | null;
   rapidActiveLine: THREE.LineSegments | null;
   rapidDimLine: THREE.LineSegments | null;
+  toolWidthActiveLine: THREE.LineSegments | null;
+  toolWidthDimLine: THREE.LineSegments | null;
   cutVertsBefore: Int32Array;
   cutVertsAfter: Int32Array;
   rapidVertsBefore: Int32Array;
   rapidVertsAfter: Int32Array;
+  toolWidthVertsBefore: Int32Array;
+  toolWidthVertsAfter: Int32Array;
 }
 
 interface PaneCameraSystem {
-  camera: THREE.PerspectiveCamera;
+  perspCamera: THREE.PerspectiveCamera;
+  orthoCamera: THREE.OrthographicCamera;
+  isOrtho: boolean;
   controls: OrbitControls;
+}
+
+function getActivePaneCamera(
+  sys: PaneCameraSystem,
+): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+  return sys.isOrtho ? sys.orthoCamera : sys.perspCamera;
 }
 
 const PANE_FOV_DEG = 38;
@@ -160,6 +175,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     sub3: savedCamerasRef.current.sub3.angle,
   }));
   const activePaneRef = useRef<ViewPaneId>("main");
+  const suppressAutoPerspRef = useRef<boolean>(false);
 
   const pathGroupRef = useRef<THREE.Group | null>(null);
   const activeTipLineRef = useRef<THREE.Line | null>(null);
@@ -398,8 +414,10 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       if (handles) {
         handles.cutActiveLine?.geometry.setDrawRange(0, handles.cutVertsAfter[lastIdx]);
         handles.rapidActiveLine?.geometry.setDrawRange(0, handles.rapidVertsAfter[lastIdx]);
+        handles.toolWidthActiveLine?.geometry.setDrawRange(0, handles.toolWidthVertsAfter[lastIdx]);
         if (handles.cutDimLine) handles.cutDimLine.visible = false;
         if (handles.rapidDimLine) handles.rapidDimLine.visible = false;
+        if (handles.toolWidthDimLine) handles.toolWidthDimLine.visible = false;
       }
       if (tipLine) tipLine.visible = false;
       if (toolGroup) toolGroup.visible = false;
@@ -449,13 +467,19 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       const rapidCount = isComplete
         ? handles.rapidVertsAfter[clampedIdx]
         : handles.rapidVertsBefore[clampedIdx];
+      const toolWidthCount =
+        isComplete || progress >= 0.999
+          ? handles.toolWidthVertsAfter[clampedIdx]
+          : handles.toolWidthVertsBefore[clampedIdx];
 
       handles.cutActiveLine?.geometry.setDrawRange(0, cutCount);
       handles.rapidActiveLine?.geometry.setDrawRange(0, rapidCount);
+      handles.toolWidthActiveLine?.geometry.setDrawRange(0, toolWidthCount);
 
       const showDim = !traceClipRef.current && !isComplete;
       if (handles.cutDimLine) handles.cutDimLine.visible = showDim;
       if (handles.rapidDimLine) handles.rapidDimLine.visible = showDim;
+      if (handles.toolWidthDimLine) handles.toolWidthDimLine.visible = showDim;
     }
 
     const { pos, partial } = samplePolylineAt(seg.points, progress);
@@ -554,7 +578,49 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     return { w: Math.max(1, Math.floor(totalW * 0.5)), h: Math.max(1, Math.floor(totalH * 0.34)) };
   };
 
-  /** 指定ペインを指定方向ベクトルでワーク全体へフィット */
+  /** 平行投影中のペインで自由回転が始まった際、見かけスケールを保ったまま透視投影へシームレス切替 */
+  const switchPaneToPerspective = (paneId: ViewPaneId) => {
+    const systems = paneSystemsRef.current;
+    if (!systems) return;
+    const sys = systems[paneId];
+    if (!sys.isOrtho) return;
+
+    const { orthoCamera, perspCamera, controls } = sys;
+    const { w, h } = getPaneDimensions(paneId);
+    const aspect = w / Math.max(1, h);
+    const dir = orthoCamera.position.clone().sub(controls.target);
+    if (dir.lengthSq() < 1e-6) {
+      dir.copy(getPresetDirection("iso"));
+    } else {
+      dir.normalize();
+    }
+
+    const curHalfH = Math.max(0.5, orthoCamera.top / Math.max(1e-5, orthoCamera.zoom));
+    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(perspCamera.fov * 0.5));
+    const dist = Math.max(1, curHalfH / Math.max(1e-4, tanHalfFov));
+
+    suppressAutoPerspRef.current = true;
+    try {
+      perspCamera.position.copy(controls.target).addScaledVector(dir, dist);
+      perspCamera.near = Math.max(0.1, dist * 0.001);
+      perspCamera.far = Math.max(10000, dist * 25);
+      perspCamera.aspect = aspect;
+      perspCamera.updateProjectionMatrix();
+      sys.isOrtho = false;
+      controls.object = perspCamera;
+      controls.update();
+    } finally {
+      suppressAutoPerspRef.current = false;
+    }
+
+    savedCamerasRef.current[paneId] = {
+      angle: "custom",
+      dir: [dir.x, dir.y, dir.z],
+    };
+    setPaneAngles((prev) => (prev[paneId] === "custom" ? prev : { ...prev, [paneId]: "custom" }));
+  };
+
+  /** 指定ペインを指定方向ベクトルでワーク全体へフィット（直交6面は平行投影・3D視点は透視投影） */
   const applyPaneDirectionFit = (
     paneId: ViewPaneId,
     dirVec: THREE.Vector3,
@@ -563,10 +629,11 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   ) => {
     const systems = paneSystemsRef.current;
     if (!systems) return;
-    const { camera, controls } = systems[paneId];
+    const sys = systems[paneId];
+    const { perspCamera, orthoCamera, controls } = sys;
     const { w, h } = getPaneDimensions(paneId);
-    const margin = paneId === "main" ? 1.25 : 1.18;
-    const { center, dist } = computeFitCameraMetrics(bboxRef.current, camera.fov, w, h, margin);
+    const aspect = w / Math.max(1, h);
+    const useOrtho = isOrthographicAngle(angleLabel);
 
     const dir = dirVec.clone();
     if (dir.lengthSq() < 1e-6) {
@@ -575,13 +642,52 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       dir.normalize();
     }
 
-    controls.target.copy(center);
-    camera.position.copy(center).addScaledVector(dir, dist);
-    camera.near = Math.max(0.1, dist * 0.001);
-    camera.far = Math.max(10000, dist * 25);
-    camera.aspect = w / Math.max(1, h);
-    camera.updateProjectionMatrix();
-    controls.update();
+    suppressAutoPerspRef.current = true;
+    try {
+      if (useOrtho) {
+        const margin = paneId === "main" ? 1.18 : 1.14;
+        const { center, halfHeight, camDist } = computeOrthoFitMetrics(
+          bboxRef.current,
+          dir,
+          w,
+          h,
+          margin,
+        );
+        controls.target.copy(center);
+        orthoCamera.position.copy(center).addScaledVector(dir, camDist);
+        orthoCamera.top = halfHeight;
+        orthoCamera.bottom = -halfHeight;
+        orthoCamera.left = -halfHeight * aspect;
+        orthoCamera.right = halfHeight * aspect;
+        orthoCamera.zoom = 1;
+        orthoCamera.near = 0.1;
+        orthoCamera.far = Math.max(25000, camDist * 4);
+        orthoCamera.updateProjectionMatrix();
+        sys.isOrtho = true;
+        controls.object = orthoCamera;
+        controls.update();
+      } else {
+        const margin = paneId === "main" ? 1.25 : 1.18;
+        const { center, dist } = computeFitCameraMetrics(
+          bboxRef.current,
+          perspCamera.fov,
+          w,
+          h,
+          margin,
+        );
+        controls.target.copy(center);
+        perspCamera.position.copy(center).addScaledVector(dir, dist);
+        perspCamera.near = Math.max(0.1, dist * 0.001);
+        perspCamera.far = Math.max(10000, dist * 25);
+        perspCamera.aspect = aspect;
+        perspCamera.updateProjectionMatrix();
+        sys.isOrtho = false;
+        controls.object = perspCamera;
+        controls.update();
+      }
+    } finally {
+      suppressAutoPerspRef.current = false;
+    }
 
     savedCamerasRef.current[paneId] = {
       angle: angleLabel,
@@ -598,8 +704,9 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     const systems = paneSystemsRef.current;
     if (!systems) return;
     if (action === "fit") {
-      const { camera, controls } = systems[paneId];
-      const prevDir = camera.position.clone().sub(controls.target);
+      const sys = systems[paneId];
+      const cam = getActivePaneCamera(sys);
+      const prevDir = cam.position.clone().sub(sys.controls.target);
       const saved = savedCamerasRef.current[paneId];
       const useDir =
         prevDir.lengthSq() > 1e-6
@@ -665,7 +772,9 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     const paneRect = rects.find((r) => r.id === box.paneId) ?? rects[0];
     if (!paneRect) return;
 
-    const { camera, controls } = systems[paneRect.id];
+    const sys = systems[paneRect.id];
+    const camera = getActivePaneCamera(sys);
+    const { controls } = sys;
     const bw = Math.abs(box.x1 - box.x0);
     const bh = Math.abs(box.y1 - box.y0);
     if (bw < 12 || bh < 12) return;
@@ -685,10 +794,19 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     if (!raycaster.ray.intersectPlane(targetPlane, newTarget)) return;
 
     const scale = Math.max(bw / Math.max(1, paneRect.w), bh / Math.max(1, paneRect.h), 0.08);
-    const offset = camera.position.clone().sub(controls.target).multiplyScalar(scale);
-    controls.target.copy(newTarget);
-    camera.position.copy(newTarget).add(offset);
-    controls.update();
+    if (sys.isOrtho) {
+      const offset = sys.orthoCamera.position.clone().sub(controls.target);
+      controls.target.copy(newTarget);
+      sys.orthoCamera.position.copy(newTarget).add(offset);
+      sys.orthoCamera.zoom = Math.min(500, Math.max(0.02, sys.orthoCamera.zoom / scale));
+      sys.orthoCamera.updateProjectionMatrix();
+      controls.update();
+    } else {
+      const offset = sys.perspCamera.position.clone().sub(controls.target).multiplyScalar(scale);
+      controls.target.copy(newTarget);
+      sys.perspCamera.position.copy(newTarget).add(offset);
+      controls.update();
+    }
   };
 
   useEffect(() => {
@@ -823,18 +941,27 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       const paneEl = paneDivRefs.current[paneId] ?? container;
       const saved = savedCamerasRef.current[paneId];
       const initDir = new THREE.Vector3(saved.dir[0], saved.dir[1], saved.dir[2]).normalize();
+      const initAspect = Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight);
+      const initOrtho = isOrthographicAngle(saved.angle);
 
-      const cam = new THREE.PerspectiveCamera(
-        PANE_FOV_DEG,
-        Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+      const perspCam = new THREE.PerspectiveCamera(PANE_FOV_DEG, initAspect, 0.1, 10000);
+      perspCam.up.set(0, 0, 1);
+      perspCam.position.set(50 + initDir.x * 260, 40 + initDir.y * 260, initDir.z * 260);
+
+      const initHalfH = 110;
+      const orthoCam = new THREE.OrthographicCamera(
+        -initHalfH * initAspect,
+        initHalfH * initAspect,
+        initHalfH,
+        -initHalfH,
         0.1,
-        10000,
+        25000,
       );
-      cam.up.set(0, 0, 1);
-      cam.position.set(50 + initDir.x * 260, 40 + initDir.y * 260, initDir.z * 260);
+      orthoCam.up.set(0, 0, 1);
+      orthoCam.position.set(50 + initDir.x * 2000, 40 + initDir.y * 2000, initDir.z * 2000);
 
       const initPrefs = appPrefsRef.current;
-      const ctrl = new OrbitControls(cam, paneEl);
+      const ctrl = new OrbitControls(initOrtho ? orthoCam : perspCam, paneEl);
       ctrl.enableDamping = initPrefs.enableCameraInertia;
       ctrl.dampingFactor = initPrefs.cameraDamping;
       ctrl.screenSpacePanning = true;
@@ -842,6 +969,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       ctrl.zoomSpeed = initPrefs.zoomSpeed;
       ctrl.panSpeed = initPrefs.panSpeed;
       ctrl.rotateSpeed = initPrefs.rotateSpeed;
+      ctrl.minZoom = 0.02;
+      ctrl.maxZoom = 500;
       ctrl.mouseButtons = {
         LEFT:
           navModeRef.current === "windowZoom"
@@ -855,10 +984,34 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       ctrl.target.set(50, 40, 0);
       ctrl.update();
 
+      const sys: PaneCameraSystem = {
+        perspCamera: perspCam,
+        orthoCamera: orthoCam,
+        isOrtho: initOrtho,
+        controls: ctrl,
+      };
+      systems[paneId] = sys;
+
+      // 平行投影の直交面からユーザーが自由回転を始めた瞬間に、自動で透視投影(3D)へ切替
+      const onControlChange = () => {
+        if (suppressAutoPerspRef.current || !sys.isOrtho) return;
+        const curAngle = savedCamerasRef.current[paneId].angle;
+        if (curAngle === "custom") return;
+        const diff = sys.orthoCamera.position.clone().sub(ctrl.target);
+        if (diff.lengthSq() < 1e-6) return;
+        diff.normalize();
+        const presetDir = getPresetDirection(curAngle);
+        if (diff.dot(presetDir) < 0.9994) {
+          switchPaneToPerspective(paneId);
+        }
+      };
+      ctrl.addEventListener("change", onControlChange);
+
       // グリグリ回転・操作終了時に現在のカメラ角度を自動記憶（慣性停止後の最終角度も保存）
       let saveTimer: number | null = null;
       const persistCurrentAngle = () => {
-        const diff = cam.position.clone().sub(ctrl.target);
+        const activeCam = getActivePaneCamera(sys);
+        const diff = activeCam.position.clone().sub(ctrl.target);
         if (diff.lengthSq() < 1e-6) return;
         diff.normalize();
 
@@ -869,6 +1022,9 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           // プリセット方向から約2.5°以上回転されていたら自由視点へ切替
           if (diff.dot(presetDir) < 0.999) {
             nextAngle = "custom";
+            if (sys.isOrtho) {
+              switchPaneToPerspective(paneId);
+            }
           }
         }
         savedCamerasRef.current[paneId] = {
@@ -953,9 +1109,9 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       paneEl.addEventListener("wheel", onPaneWheelCapture, { capture: true, passive: false });
       paneEl.addEventListener("contextmenu", onContextMenu);
 
-      systems[paneId] = { camera: cam, controls: ctrl };
       cleanups.push(() => {
         if (saveTimer !== null) window.clearTimeout(saveTimer);
+        ctrl.removeEventListener("change", onControlChange);
         ctrl.removeEventListener("end", onControlEnd);
         paneEl.removeEventListener("mousedown", onPaneMouseDownCapture, { capture: true });
         paneEl.removeEventListener("wheel", onPaneWheelCapture, { capture: true });
@@ -1180,17 +1336,26 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       for (const rect of rects) {
         const sys = systems[rect.id];
         sys.controls.update();
-        sys.camera.aspect = rect.w / Math.max(1, rect.h);
-        sys.camera.updateProjectionMatrix();
+        const aspect = rect.w / Math.max(1, rect.h);
+        const activeCam = getActivePaneCamera(sys);
+        if (sys.isOrtho) {
+          const halfH = sys.orthoCamera.top;
+          sys.orthoCamera.left = -halfH * aspect;
+          sys.orthoCamera.right = halfH * aspect;
+          sys.orthoCamera.updateProjectionMatrix();
+        } else {
+          sys.perspCamera.aspect = aspect;
+          sys.perspCamera.updateProjectionMatrix();
+        }
 
-        updateScreenSpaceMarkers(helperGroup, sys.camera, rect.h);
-        updateScreenSpaceMarkers(hoverGroup, sys.camera, rect.h);
-        updateScreenSpaceMarkers(measureGroup, sys.camera, rect.h);
+        updateScreenSpaceMarkers(helperGroup, activeCam, rect.h);
+        updateScreenSpaceMarkers(hoverGroup, activeCam, rect.h);
+        updateScreenSpaceMarkers(measureGroup, activeCam, rect.h);
         renderer.setViewport(rect.glX, rect.glY, rect.w, rect.h);
         if (layout !== "single") {
           renderer.setScissor(rect.glX, rect.glY, rect.w, rect.h);
         }
-        renderer.render(scene, sys.camera);
+        renderer.render(scene, activeCam);
       }
     };
     rafId = requestAnimationFrame(animate);
@@ -1340,16 +1505,31 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     disposeGroupChildren(pathGroup);
     pathHandlesRef.current = null;
 
-    if (displayOptions.showToolWidthFill) {
-      const fillMesh = buildToolWidthFillMesh(visibleCompSegments, displayOptions.colorByTool);
-      if (fillMesh) pathGroup.add(fillMesh);
-    }
-
     const totalCount = compensatedSegments.length;
+    const visibleIdSet = new Set(visibleCompSegments.map((s) => s.id));
     const cutVertsBefore = new Int32Array(totalCount);
     const cutVertsAfter = new Int32Array(totalCount);
     const rapidVertsBefore = new Int32Array(totalCount);
     const rapidVertsAfter = new Int32Array(totalCount);
+
+    let toolWidthActiveLine: THREE.LineSegments | null = null;
+    let toolWidthDimLine: THREE.LineSegments | null = null;
+    let toolWidthVertsBefore: Int32Array = new Int32Array(totalCount);
+    let toolWidthVertsAfter: Int32Array = new Int32Array(totalCount);
+
+    if (displayOptions.showToolWidthFill && totalCount > 0) {
+      const tw = buildClippedToolWidthLines(
+        compensatedSegments,
+        visibleIdSet,
+        displayOptions.colorByTool,
+      );
+      toolWidthActiveLine = tw.activeLine;
+      toolWidthDimLine = tw.dimLine;
+      toolWidthVertsBefore = tw.vertsBefore;
+      toolWidthVertsAfter = tw.vertsAfter;
+      if (toolWidthDimLine) pathGroup.add(toolWidthDimLine);
+      if (toolWidthActiveLine) pathGroup.add(toolWidthActiveLine);
+    }
 
     let cutActiveLine: THREE.LineSegments | null = null;
     let cutDimLine: THREE.LineSegments | null = null;
@@ -1357,7 +1537,6 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     let rapidDimLine: THREE.LineSegments | null = null;
 
     if (displayOptions.showCompensatedPath && totalCount > 0) {
-      const visibleIdSet = new Set(visibleCompSegments.map((s) => s.id));
       const cutPos: number[] = [];
       const cutCol: number[] = [];
       const cutDimCol: number[] = [];
@@ -1464,10 +1643,14 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       cutDimLine,
       rapidActiveLine,
       rapidDimLine,
+      toolWidthActiveLine,
+      toolWidthDimLine,
       cutVertsBefore,
       cutVertsAfter,
       rapidVertsBefore,
       rapidVertsAfter,
+      toolWidthVertsBefore,
+      toolWidthVertsAfter,
     };
 
     if (displayOptions.showProgramPath && visibleProgramSegments.length > 0) {
@@ -1886,7 +2069,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
     return {
       paneId: hit.id,
-      cam: systems[hit.id].camera as THREE.Camera,
+      cam: getActivePaneCamera(systems[hit.id]) as THREE.Camera,
       vx: hit.x,
       vy: hit.y,
       vw: hit.w,

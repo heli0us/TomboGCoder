@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Bug, Cpu, Layers, Search, Settings, Wand2 } from "lucide-react";
+import { AlertCircle, Bug, Cpu, Layers, Search, Settings, Wand2, X } from "lucide-react";
 import { NcEditor, type EditorSelectionInfo, type NcEditorHandle } from "./components/NcEditor";
 import { ToolpathViewport } from "./components/ToolpathViewport";
 import { Sidebar, type SidebarTab } from "./components/Sidebar";
@@ -14,6 +14,13 @@ import {
 } from "./components/FileActionModals";
 import { HelpModal } from "./components/HelpModals";
 import { SettingsModal } from "./components/SettingsModal";
+import {
+  ToastContainer,
+  type ToastAction,
+  type ToastItem,
+  type ToastVariant,
+  buildToastPayload,
+} from "./components/ToastContainer";
 import { CsawGeneratorModal } from "./extensions/csaw/CsawGeneratorModal";
 import { UpdateModal, type UpdateModalState } from "./components/UpdateModal";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -127,6 +134,14 @@ export function App() {
   const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [hasDocument, setHasDocument] = useState<boolean>(false);
+  const [documentOpenSeq, setDocumentOpenSeq] = useState<number>(0);
+  const [editorSelection, setEditorSelection] = useState<EditorSelectionInfo>({
+    from: 0,
+    to: 0,
+    lineNumber: 1,
+    endLineNumber: 1,
+    selectedChars: 0,
+  });
   const [source, setSource] = useState<string>("");
   const [filePath, setFilePath] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>("");
@@ -135,7 +150,8 @@ export function App() {
   const [watchExternal, setWatchExternal] = useState<boolean>(
     () => appPreferences.defaultWatchExternal,
   );
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeqRef = useRef<number>(1);
 
   useEffect(() => {
     try {
@@ -460,12 +476,36 @@ export function App() {
     }
   }, [sidebarOpen, editorOpen, bottomCollapsed]);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    window.setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 3200);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const showToast = useCallback(
+    (
+      msg: string,
+      opts?: { variant?: ToastVariant; durationMs?: number; action?: ToastAction },
+    ) => {
+      const payload = buildToastPayload(msg, opts?.variant);
+      const id = toastSeqRef.current++;
+      const durationMs = opts?.durationMs ?? (opts?.action ? 7000 : 3800);
+      const nextItem: ToastItem = {
+        id,
+        title: payload.title,
+        detail: payload.detail,
+        variant: payload.variant,
+        durationMs,
+        action: opts?.action,
+      };
+      setToasts((prev) => {
+        // 同一内容の通知が連続で出た場合は重複させず新しいものへ差し替える（最大4件スタック）
+        const deduped = prev.filter(
+          (t) => !(t.title === nextItem.title && t.detail === nextItem.detail),
+        );
+        return [...deduped, nextItem].slice(-4);
+      });
+    },
+    [],
+  );
 
   // Tauri 実行環境チェック
   useEffect(() => {
@@ -643,6 +683,8 @@ export function App() {
       }));
       setHasDocument(true);
       setSource(file.content);
+      setDocumentOpenSeq((n) => n + 1);
+      setEditorSelection({ from: 0, to: 0, lineNumber: 1, endLineNumber: 1, selectedChars: 0 });
       setFilePath(file.path);
       setFileName(file.fileName);
       setEncoding(file.encoding);
@@ -667,6 +709,8 @@ export function App() {
       }));
       setHasDocument(true);
       setSource(NEW_NC_TEMPLATE);
+      setDocumentOpenSeq((n) => n + 1);
+      setEditorSelection({ from: 0, to: 0, lineNumber: 1, endLineNumber: 1, selectedChars: 0 });
       setFilePath(null);
       setFileName("untitled.nc");
       setEncoding(appPreferences.defaultEncoding);
@@ -1215,7 +1259,39 @@ export function App() {
   );
 
   const executeReplaceRules = useCallback(
-    (label: string, rulesToApply: ReplaceRule[]) => {
+    (label: string, rulesToApply: ReplaceRule[], selectionOnly = false) => {
+      if (selectionOnly) {
+        const sel = ncEditorRef.current?.getSelectedText();
+        if (!sel) {
+          showToast(
+            "選択範囲なし: エディタで置換したい範囲を選択してから実行してください",
+            { variant: "warning" },
+          );
+          return;
+        }
+        const res = applyReplaceRulesToText(sel.text, rulesToApply);
+        if (res.error) {
+          setParseError(res.error);
+          return;
+        }
+        if (res.text === sel.text) {
+          showToast(`選択範囲内に「${label}」に一致する箇所がありませんでした`, {
+            variant: "info",
+          });
+          return;
+        }
+        if (!editorOpen) setEditorOpen(true);
+        const replaced = ncEditorRef.current?.replaceRange(sel.from, sel.to, res.text);
+        if (!replaced) {
+          setSource(source.slice(0, sel.from) + res.text + source.slice(sel.to));
+          setIsDirty(true);
+        }
+        showToast(
+          `選択範囲に「${label}」を実行: ${res.appliedRules}ルールで ${res.hitCount}箇所を置換 (Ctrl+Z で戻せます)`,
+        );
+        return;
+      }
+
       const res = applyReplaceRulesToText(source, rulesToApply);
       if (res.error) {
         setParseError(res.error);
@@ -1239,15 +1315,15 @@ export function App() {
   );
 
   const handleRunReplaceBatch = useCallback(
-    (batch: ReplaceBatch) => {
-      executeReplaceRules(batch.name, batch.rules);
+    (batch: ReplaceBatch, selectionOnly = false) => {
+      executeReplaceRules(batch.name, batch.rules, selectionOnly);
     },
     [executeReplaceRules],
   );
 
   const handleApplySingleRule = useCallback(
-    (rule: ReplaceRule) => {
-      executeReplaceRules(rule.name, [{ ...rule, enabled: true }]);
+    (rule: ReplaceRule, selectionOnly = false) => {
+      executeReplaceRules(rule.name, [{ ...rule, enabled: true }], selectionOnly);
     },
     [executeReplaceRules],
   );
@@ -1398,7 +1474,17 @@ export function App() {
           setAvailableUpdate(info);
           setUpdateState("available");
           if (silent) {
-            showToast(`新しいバージョン v${info.version} が利用可能です（右上の更新ボタンから適用）`);
+            showToast(`新しいバージョン v${info.version} が利用可能です`, {
+              variant: "info",
+              durationMs: 8000,
+              action: {
+                label: "アップデートを確認",
+                onClick: () => {
+                  setUpdateState("available");
+                  setUpdateModalOpen(true);
+                },
+              },
+            });
           }
         } else if (!silent) {
           setAvailableUpdate(null);
@@ -1871,19 +1957,23 @@ export function App() {
       />
 
       {parseError && (
-        <div className="bg-[#5a1d1d] border-b border-[#be1100] px-3 py-1.5 text-xs text-[#fecaca] flex items-center justify-between">
-          <span>{parseError}</span>
-          <button onClick={() => setParseError(null)} className="underline ml-4">
-            閉じる
+        <div className="bg-[#3b1518] border-b border-[#ef4444]/45 px-3.5 py-2 text-xs text-[#fecaca] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-[#f87171] shrink-0" />
+            <span className="truncate">{parseError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setParseError(null)}
+            className="p-1 rounded hover:bg-[#5c1d23] text-[#fca5a5] hover:text-white transition-colors shrink-0"
+            title="エラー通知を閉じる"
+          >
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {toastMsg && (
-        <div className="fixed top-11 right-4 z-50 bg-[#0078d4] text-white text-xs px-3 py-1.5 rounded-md shadow-xl border border-[#38bdf8]/50">
-          {toastMsg}
-        </div>
-      )}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
       {/* メインボディ */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -1961,6 +2051,7 @@ export function App() {
                 onUpdateReplaceBatches={setReplaceBatches}
                 onRunReplaceBatch={handleRunReplaceBatch}
                 onApplySingleRule={handleApplySingleRule}
+                editorSelection={editorSelection}
                 onExportReplaceBatches={handleExportReplaceBatches}
                 onImportReplaceBatches={handleImportReplaceBatches}
                 snippets={snippets}
@@ -2059,6 +2150,7 @@ export function App() {
                     <NcEditor
                       ref={ncEditorRef}
                       value={source}
+                      documentKey={documentOpenSeq}
                       fontSize={editorFontSize}
                       wordWrap={appPreferences.editorWordWrap}
                       followTrace={appPreferences.editorFollowTrace}
@@ -2071,6 +2163,7 @@ export function App() {
                       breakpoints={breakpoints}
                       onToggleBreakpoint={handleToggleBreakpoint}
                       onLineClick={jumpToLine}
+                      onSelectionChange={setEditorSelection}
                       extensionMenuItems={
                         appPreferences.extCsawEnabled
                           ? [
@@ -2301,6 +2394,14 @@ export function App() {
           if (!hasDocument) {
             setHasDocument(true);
             setSource(normalized);
+            setDocumentOpenSeq((n) => n + 1);
+            setEditorSelection({
+              from: 0,
+              to: 0,
+              lineNumber: 1,
+              endLineNumber: 1,
+              selectedChars: 0,
+            });
             setFilePath(null);
             setFileName(suggestedFileName);
             setEncoding(appPreferences.defaultEncoding);
@@ -2313,6 +2414,7 @@ export function App() {
             if (!replaced) {
               setSource(normalized);
             }
+            ncEditorRef.current?.scrollToTop();
             setIsDirty(true);
             showToast("C-SAW Gコードをエディタへ反映しました");
           }

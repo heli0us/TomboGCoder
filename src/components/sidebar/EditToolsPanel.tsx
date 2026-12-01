@@ -14,12 +14,14 @@ import {
   Upload,
 } from "lucide-react";
 import type { NcSnippet, ReplaceBatch, ReplaceRule } from "../../types/nc";
+import type { EditorSelectionInfo } from "../NcEditor";
 
 interface EditToolsPanelProps {
   replaceBatches: ReplaceBatch[];
   onUpdateReplaceBatches: (batches: ReplaceBatch[]) => void;
-  onRunReplaceBatch: (batch: ReplaceBatch) => void;
-  onApplySingleRule: (rule: ReplaceRule) => void;
+  onRunReplaceBatch: (batch: ReplaceBatch, selectionOnly: boolean) => void;
+  onApplySingleRule: (rule: ReplaceRule, selectionOnly: boolean) => void;
+  editorSelection?: EditorSelectionInfo;
   onExportReplaceBatches: () => void;
   onImportReplaceBatches: () => void;
   snippets: NcSnippet[];
@@ -44,6 +46,7 @@ export const EditToolsPanel: React.FC<EditToolsPanelProps> = ({
   onUpdateReplaceBatches,
   onRunReplaceBatch,
   onApplySingleRule,
+  editorSelection,
   onExportReplaceBatches,
   onImportReplaceBatches,
   snippets,
@@ -53,6 +56,9 @@ export const EditToolsPanel: React.FC<EditToolsPanelProps> = ({
   onImportSnippets,
 }) => {
   const [subTab, setSubTab] = useState<"replace" | "snippet">("replace");
+  const [replaceScope, setReplaceScope] = useState<"all" | "selection">("all");
+  const selectionOnly = replaceScope === "selection";
+  const hasSelection = (editorSelection?.selectedChars ?? 0) > 0;
   const [selectedBatchId, setSelectedBatchId] = useState<string>(
     () => replaceBatches[0]?.id ?? "",
   );
@@ -260,6 +266,55 @@ export const EditToolsPanel: React.FC<EditToolsPanelProps> = ({
                 className="w-full bg-[#252526] border border-[#3c3c3c] rounded px-2 py-1 text-[11px] text-white focus:outline-none focus:border-[#0078d4]"
               />
             )}
+
+            {/* 置換範囲切替（ファイル全体 / エディタ選択範囲のみ） */}
+            <div className="pt-1.5 border-t border-[#2c2c2e] space-y-1">
+              <div className="grid grid-cols-2 gap-1 bg-[#141416] border border-[#2c2c2e] rounded p-0.5 text-[10.5px]">
+                <button
+                  onClick={() => setReplaceScope("all")}
+                  className={`py-0.5 rounded font-medium transition-colors ${
+                    !selectionOnly
+                      ? "bg-[#2b3a4a] text-[#e0f2fe] border border-[#38bdf8]/40"
+                      : "text-[#8e95a2] hover:text-white border border-transparent"
+                  }`}
+                >
+                  ファイル全体
+                </button>
+                <button
+                  onClick={() => setReplaceScope("selection")}
+                  className={`py-0.5 rounded font-medium transition-colors ${
+                    selectionOnly
+                      ? "bg-[#0e4429] text-[#bbf7d0] border border-[#4ade80]/45"
+                      : "text-[#8e95a2] hover:text-white border border-transparent"
+                  }`}
+                >
+                  選択範囲のみ
+                </button>
+              </div>
+              {selectionOnly && (
+                <div
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-mono flex items-center justify-between ${
+                    hasSelection
+                      ? "bg-[#0e4429]/45 text-[#86efac] border border-[#4ade80]/30"
+                      : "bg-[#422006]/45 text-[#fcd34d] border border-[#f59e0b]/30"
+                  }`}
+                >
+                  {hasSelection && editorSelection ? (
+                    <>
+                      <span>
+                        L{editorSelection.lineNumber}
+                        {editorSelection.endLineNumber !== editorSelection.lineNumber
+                          ? `〜L${editorSelection.endLineNumber}`
+                          : ""}
+                      </span>
+                      <span>{editorSelection.selectedChars}文字 選択中</span>
+                    </>
+                  ) : (
+                    <span>エディタで対象範囲を選択してください</span>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* ワンクリック一発実行バッチ一覧 */}
@@ -292,12 +347,16 @@ export const EditToolsPanel: React.FC<EditToolsPanelProps> = ({
                     </span>
                   </button>
                   <button
-                    onClick={() => onRunReplaceBatch(batch)}
+                    onClick={() => onRunReplaceBatch(batch, selectionOnly)}
                     disabled={activeCount === 0}
-                    className="px-2 py-0.5 rounded bg-[#0078d4] hover:bg-[#1a8ad4] disabled:opacity-40 text-white text-[10.5px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
-                    title={`「${batch.name}」の ${activeCount}件のルールを一発適用 (Ctrl+Zで戻せます)`}
+                    className={`px-2 py-0.5 rounded disabled:opacity-40 text-white text-[10.5px] font-semibold flex items-center gap-1 shrink-0 transition-colors ${
+                      selectionOnly
+                        ? "bg-[#15803d] hover:bg-[#16a34a]"
+                        : "bg-[#0078d4] hover:bg-[#1a8ad4]"
+                    }`}
+                    title={`「${batch.name}」の ${activeCount}件のルールを${selectionOnly ? "選択範囲のみに" : "ファイル全体へ"}一発適用 (Ctrl+Zで戻せます)`}
                   >
-                    <Play className="w-2.5 h-2.5" /> 実行
+                    <Play className="w-2.5 h-2.5" /> {selectionOnly ? "範囲実行" : "実行"}
                   </button>
                 </div>
               );
@@ -373,10 +432,14 @@ export const EditToolsPanel: React.FC<EditToolsPanelProps> = ({
                             </label>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
-                                onClick={() => onApplySingleRule(rule)}
+                                onClick={() => onApplySingleRule(rule, selectionOnly)}
                                 disabled={!rule.pattern || Boolean(regexErr)}
-                                className="px-1.5 py-0 rounded bg-[#094771] hover:bg-[#0078d4] disabled:opacity-40 text-white text-[9.5px]"
-                                title="この1行ルールだけ単独適用"
+                                className={`px-1.5 py-0 rounded disabled:opacity-40 text-white text-[9.5px] ${
+                                  selectionOnly
+                                    ? "bg-[#166534] hover:bg-[#16a34a]"
+                                    : "bg-[#094771] hover:bg-[#0078d4]"
+                                }`}
+                                title={`この1行ルールだけ${selectionOnly ? "選択範囲のみへ" : "全体へ"}単独適用`}
                               >
                                 単発
                               </button>

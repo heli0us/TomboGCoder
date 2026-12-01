@@ -28,7 +28,12 @@ import {
   selectAll,
   undo,
 } from "@codemirror/commands";
-import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
+import { searchKeymap } from "@codemirror/search";
+import {
+  openScopedSearchPanel,
+  scopedSearchExtension,
+  setSearchScopeEffect,
+} from "./editorSearchPanel";
 import type { Diagnostic } from "../types/nc";
 
 export interface EditorSelectionInfo {
@@ -41,9 +46,12 @@ export interface EditorSelectionInfo {
 
 export interface NcEditorHandle {
   getSelectionInfo: () => EditorSelectionInfo;
+  getSelectedText: () => { from: number; to: number; text: string } | null;
   insertAtSelection: (text: string) => boolean;
   appendToEnd: (text: string) => boolean;
+  replaceRange: (from: number, to: number, text: string) => boolean;
   replaceEntireDocument: (nextText: string) => boolean;
+  scrollToTop: () => void;
   undo: () => void;
   redo: () => void;
   openSearch: () => void;
@@ -60,6 +68,7 @@ export interface EditorExtensionMenuItem {
 interface NcEditorProps {
   value: string;
   onChange: (value: string) => void;
+  documentKey?: number;
   fontSize?: number;
   wordWrap?: boolean;
   followTrace?: boolean;
@@ -68,6 +77,7 @@ interface NcEditorProps {
   breakpoints: number[];
   onToggleBreakpoint: (lineNumber: number) => void;
   onLineClick?: (lineNumber: number) => void;
+  onSelectionChange?: (info: EditorSelectionInfo) => void;
   extensionMenuItems?: EditorExtensionMenuItem[];
 }
 
@@ -311,6 +321,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
     {
       value,
       onChange,
+      documentKey = 0,
       fontSize = 13,
       wordWrap = false,
       followTrace = true,
@@ -319,6 +330,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       breakpoints,
       onToggleBreakpoint,
       onLineClick,
+      onSelectionChange,
       extensionMenuItems = [],
     },
     ref,
@@ -326,14 +338,52 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
     const containerRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
     const wordWrapCompartmentRef = useRef<Compartment | null>(null);
+    const historyCompartmentRef = useRef<Compartment | null>(null);
     const onChangeRef = useRef(onChange);
     const onLineClickRef = useRef(onLineClick);
     const onToggleBpRef = useRef(onToggleBreakpoint);
+    const onSelectionChangeRef = useRef(onSelectionChange);
     const suppressEmitRef = useRef(false);
 
     onChangeRef.current = onChange;
     onLineClickRef.current = onLineClick;
     onToggleBpRef.current = onToggleBreakpoint;
+    onSelectionChangeRef.current = onSelectionChange;
+
+    const readSelectionInfo = (view: EditorView): EditorSelectionInfo => {
+      const sel = view.state.selection.main;
+      const startLine = view.state.doc.lineAt(sel.from).number;
+      const endLine = view.state.doc.lineAt(sel.to).number;
+      return {
+        from: sel.from,
+        to: sel.to,
+        lineNumber: startLine,
+        endLineNumber: endLine,
+        selectedChars: Math.abs(sel.to - sel.from),
+      };
+    };
+
+    const performScrollToTop = (view: EditorView, resetHistory = false) => {
+      const effects: StateEffect<unknown>[] = [
+        EditorView.scrollIntoView(0, { y: "start" }),
+        setSearchScopeEffect.of(null),
+      ];
+      if (resetHistory && historyCompartmentRef.current) {
+        effects.push(historyCompartmentRef.current.reconfigure(history()));
+      }
+      view.dispatch({
+        selection: { anchor: 0 },
+        effects,
+      });
+      view.scrollDOM.scrollTop = 0;
+      view.scrollDOM.scrollLeft = 0;
+      window.requestAnimationFrame(() => {
+        if (viewRef.current === view) {
+          view.scrollDOM.scrollTop = 0;
+          view.scrollDOM.scrollLeft = 0;
+        }
+      });
+    };
 
     useImperativeHandle(
       ref,
@@ -343,15 +393,17 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
           if (!view) {
             return { from: 0, to: 0, lineNumber: 1, endLineNumber: 1, selectedChars: 0 };
           }
-          const sel = view.state.selection.main;
-          const startLine = view.state.doc.lineAt(sel.from).number;
-          const endLine = view.state.doc.lineAt(sel.to).number;
+          return readSelectionInfo(view);
+        },
+        getSelectedText: () => {
+          const view = viewRef.current;
+          if (!view) return null;
+          const { from, to } = view.state.selection.main;
+          if (from === to) return null;
           return {
-            from: sel.from,
-            to: sel.to,
-            lineNumber: startLine,
-            endLineNumber: endLine,
-            selectedChars: Math.abs(sel.to - sel.from),
+            from,
+            to,
+            text: view.state.sliceDoc(from, to),
           };
         },
         insertAtSelection: (text: string) => {
@@ -380,6 +432,20 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
           view.focus();
           return true;
         },
+        replaceRange: (from: number, to: number, text: string) => {
+          const view = viewRef.current;
+          if (!view) return false;
+          const docLen = view.state.doc.length;
+          const safeFrom = Math.max(0, Math.min(from, docLen));
+          const safeTo = Math.max(safeFrom, Math.min(to, docLen));
+          view.dispatch({
+            changes: { from: safeFrom, to: safeTo, insert: text },
+            selection: { anchor: safeFrom, head: safeFrom + text.length },
+            scrollIntoView: true,
+          });
+          view.focus();
+          return true;
+        },
         replaceEntireDocument: (nextText: string) => {
           const view = viewRef.current;
           if (!view) return false;
@@ -389,6 +455,11 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
           });
           view.focus();
           return true;
+        },
+        scrollToTop: () => {
+          const view = viewRef.current;
+          if (!view) return;
+          performScrollToTop(view, false);
         },
         undo: () => {
           const view = viewRef.current;
@@ -405,8 +476,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
         openSearch: () => {
           const view = viewRef.current;
           if (!view) return;
-          openSearchPanel(view);
-          view.focus();
+          openScopedSearchPanel(view);
         },
         selectAll: () => {
           const view = viewRef.current;
@@ -436,6 +506,8 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
 
     const wrapComp = new Compartment();
     wordWrapCompartmentRef.current = wrapComp;
+    const histComp = new Compartment();
+    historyCompartmentRef.current = histComp;
 
     const state = EditorState.create({
       doc: value,
@@ -445,10 +517,15 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightActiveLine(),
-        history(),
+        histComp.of(history()),
         JAPANESE_SEARCH_PHRASES,
-        search({ top: true }),
-        keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        scopedSearchExtension(),
+        keymap.of([
+          { key: "Mod-f", run: openScopedSearchPanel, scope: "editor search-panel" },
+          ...defaultKeymap,
+          ...historyKeymap,
+          ...searchKeymap,
+        ]),
         vscodeDarkTheme,
         wrapComp.of(wordWrap ? EditorView.lineWrapping : []),
         gcodeHighlightPlugin,
@@ -457,6 +534,9 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !suppressEmitRef.current) {
             onChangeRef.current(update.state.doc.toString());
+          }
+          if (update.selectionSet || update.docChanged) {
+            onSelectionChangeRef.current?.(readSelectionInfo(update.view));
           }
           if (update.selectionSet && update.transactions.some((t) => t.isUserEvent("select"))) {
             const head = update.state.selection.main.head;
@@ -472,6 +552,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       parent: containerRef.current,
     });
     viewRef.current = view;
+    onSelectionChangeRef.current?.(readSelectionInfo(view));
 
     return () => {
       view.destroy();
@@ -494,6 +575,14 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       suppressEmitRef.current = false;
     }
   }, [value]);
+
+  // 新しくプログラムを開いた／新規作成したときに 1行目先頭へ頭出し＆履歴リセット
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    performScrollToTop(view, documentKey > 0);
+    onSelectionChangeRef.current?.(readSelectionInfo(view));
+  }, [documentKey]);
 
   // 行の折り返し設定をリアルタイム反映
   useEffect(() => {
@@ -737,8 +826,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
               setCtxMenu(null);
               const view = viewRef.current;
               if (view) {
-                openSearchPanel(view);
-                view.focus();
+                openScopedSearchPanel(view);
               }
             }}
             className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white"

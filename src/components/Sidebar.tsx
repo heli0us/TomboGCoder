@@ -13,6 +13,7 @@ import { FilterPanel } from "./sidebar/FilterPanel";
 import { MachineProfilePanel } from "./sidebar/MachineProfilePanel";
 import { EditToolsPanel } from "./sidebar/EditToolsPanel";
 import { DebugPanel } from "./sidebar/DebugPanel";
+import type { EditorSelectionInfo } from "./NcEditor";
 
 export type SidebarTab = "filter" | "machine" | "edit" | "debug";
 
@@ -34,8 +35,9 @@ interface SidebarProps {
   onImportMachineProfiles: () => void;
   replaceBatches: ReplaceBatch[];
   onUpdateReplaceBatches: (batches: ReplaceBatch[]) => void;
-  onRunReplaceBatch: (batch: ReplaceBatch) => void;
-  onApplySingleRule: (rule: ReplaceRule) => void;
+  onRunReplaceBatch: (batch: ReplaceBatch, selectionOnly: boolean) => void;
+  onApplySingleRule: (rule: ReplaceRule, selectionOnly: boolean) => void;
+  editorSelection?: EditorSelectionInfo;
   onExportReplaceBatches: () => void;
   onImportReplaceBatches: () => void;
   snippets: NcSnippet[];
@@ -95,6 +97,7 @@ export const Sidebar: React.FC<SidebarProps> = (props) => {
             onUpdateReplaceBatches={props.onUpdateReplaceBatches}
             onRunReplaceBatch={props.onRunReplaceBatch}
             onApplySingleRule={props.onApplySingleRule}
+            editorSelection={props.editorSelection}
             onExportReplaceBatches={props.onExportReplaceBatches}
             onImportReplaceBatches={props.onImportReplaceBatches}
             snippets={props.snippets}

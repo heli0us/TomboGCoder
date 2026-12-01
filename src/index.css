@@ -69,86 +69,223 @@ body,
   color: #d4d4d4 !important;
 }
 
-/* CodeMirror 6 検索・置換パネル（VS Code Modern Dark 最適化） */
+/* CodeMirror 6 検索・置換パネル（VS Code Modern Dark 2段固定レイアウト） */
 .cm-panels.cm-panels-top {
-  background-color: #252526 !important;
-  border-bottom: 1px solid #3c3c3c !important;
+  background-color: #202022 !important;
+  border-bottom: 1px solid #323236 !important;
   color: #d4d4d4 !important;
   z-index: 15;
 }
-.cm-panel.cm-search {
-  padding: 6px 10px !important;
+.cm-panel.cm-search.cm-vsc-search {
+  padding: 6px 8px !important;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 6px;
+  flex-direction: column;
+  gap: 5px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", sans-serif !important;
   font-size: 11.5px !important;
 }
-.cm-panel.cm-search br {
-  flex-basis: 100%;
-  height: 0;
+.cm-vsc-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
-.cm-panel.cm-search .cm-textfield {
-  background-color: #181818 !important;
-  color: #f1f5f9 !important;
-  border: 1px solid #3c3c3c !important;
-  border-radius: 4px !important;
-  padding: 3px 7px !important;
-  font-family: "JetBrains Mono", Menlo, Consolas, monospace !important;
-  font-size: 12px !important;
-  min-width: 150px;
-  outline: none !important;
+.cm-vsc-input-wrap {
+  flex: 1 1 0;
+  min-width: 110px;
+  display: flex;
+  align-items: center;
+  background-color: #141416;
+  border: 1px solid #38383d;
+  border-radius: 5px;
+  padding: 0 3px 0 7px;
+  height: 26px;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
-.cm-panel.cm-search .cm-textfield:focus {
-  border-color: #0078d4 !important;
+.cm-vsc-input-wrap:focus-within {
+  border-color: #0078d4;
   box-shadow: 0 0 0 1px rgba(0, 120, 212, 0.45);
 }
-.cm-panel.cm-search .cm-button {
-  background-image: none !important;
-  background-color: #2d2d30 !important;
-  color: #e2e8f0 !important;
-  border: 1px solid #3c3c3c !important;
-  border-radius: 4px !important;
-  padding: 2px 8px !important;
-  font-size: 11px !important;
+.cm-vsc-input {
+  flex: 1 1 0;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #f1f5f9;
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  padding: 0;
+  height: 100%;
+}
+.cm-vsc-input::placeholder {
+  color: #6b7280;
+}
+.cm-vsc-opt-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+.cm-vsc-opt {
+  height: 19px;
+  min-width: 21px;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #8e95a2;
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.12s, border-color 0.12s;
-}
-.cm-panel.cm-search .cm-button:hover {
-  background-color: #094771 !important;
-  border-color: #0078d4 !important;
-  color: #ffffff !important;
-}
-.cm-panel.cm-search label {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  transition: background-color 0.1s, color 0.1s, border-color 0.1s;
+}
+.cm-vsc-opt:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+.cm-vsc-opt.is-active {
+  background-color: rgba(0, 120, 212, 0.32);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #7dd3fc;
+}
+.cm-vsc-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.cm-vsc-count {
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: #94a3b8;
+  min-width: 34px;
+  text-align: right;
+  padding-right: 2px;
+}
+.cm-vsc-count.is-zero {
+  color: #f87171;
+}
+.cm-vsc-count.is-invalid {
+  color: #fca5a5;
+}
+.cm-vsc-icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.1s, color 0.1s, border-color 0.1s;
+}
+.cm-vsc-icon-btn:hover {
+  background-color: #2f2f34;
+  color: #ffffff;
+}
+.cm-vsc-icon-btn.cm-vsc-scope-btn.is-active {
+  background-color: rgba(21, 128, 61, 0.35);
+  border-color: rgba(74, 222, 128, 0.65);
+  color: #86efac;
+}
+.cm-vsc-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid #3a3a40;
+  background-color: #2a2a2f;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+.cm-vsc-btn:hover {
+  background-color: #094771;
+  border-color: #0078d4;
+  color: #ffffff;
+}
+.cm-vsc-btn.cm-vsc-btn-primary {
+  background-color: #0e4a73;
+  border-color: #0078d4;
+  color: #e0f2fe;
+}
+.cm-vsc-btn.cm-vsc-btn-primary:hover {
+  background-color: #0078d4;
+  color: #ffffff;
+}
+.cm-vsc-btn.cm-vsc-btn-primary.is-scope {
+  background-color: #15803d;
+  border-color: #22c55e;
+  color: #ffffff;
+}
+.cm-vsc-btn.cm-vsc-btn-primary.is-scope:hover {
+  background-color: #16a34a;
+}
+.cm-vsc-status {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+.cm-vsc-status.is-scope {
+  background-color: rgba(20, 83, 45, 0.42);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  color: #bbf7d0;
+}
+.cm-vsc-status.is-info {
+  background-color: rgba(12, 74, 110, 0.45);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+}
+.cm-vsc-status.is-warn {
+  background-color: rgba(120, 53, 15, 0.48);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+.cm-vsc-status-text {
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-vsc-status-btns {
+  display: flex;
+  align-items: center;
   gap: 4px;
-  color: #cbd5e1 !important;
-  font-size: 11px !important;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background-color: #1e1e1e;
-  border: 1px solid #2f2f32;
+  flex-shrink: 0;
+}
+.cm-vsc-chip-btn {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #f1f5f9;
+  font-size: 10px;
   cursor: pointer;
-  margin: 0 !important;
+  display: inline-flex;
+  align-items: center;
 }
-.cm-panel.cm-search input[type="checkbox"] {
-  accent-color: #0078d4;
-  margin: 0;
-}
-.cm-panel.cm-search button[name="close"] {
-  position: static !important;
-  margin-left: auto;
-  color: #94a3b8 !important;
-  font-size: 15px !important;
-  padding: 0 6px !important;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.cm-panel.cm-search button[name="close"]:hover {
-  background-color: #3c3c3c !important;
-  color: #ffffff !important;
+.cm-vsc-chip-btn:hover {
+  background-color: rgba(255, 255, 255, 0.18);
 }
 .cm-searchMatch {
   background-color: rgba(251, 191, 36, 0.3) !important;
@@ -158,6 +295,10 @@ body,
 .cm-searchMatch-selected {
   background-color: rgba(249, 115, 22, 0.62) !important;
   outline: 1px solid #fb923c;
+}
+/* 選択範囲内検索・置換のロック範囲ハイライト（行またぎでも滑らかな帯表示） */
+.cm-search-scope {
+  background-color: rgba(34, 197, 94, 0.14) !important;
 }
 
 /* トレース中の現在行ハイライト */
@@ -233,4 +374,50 @@ body,
   border-radius: 9999px;
   background-color: #ef4444;
   box-shadow: 0 0 6px rgba(239, 68, 68, 0.75);
+}
+
+/* トースト通知アニメーション */
+@keyframes toast-enter-kf {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 6px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes toast-exit-kf {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0) scale(0.96);
+  }
+}
+
+@keyframes toast-progress-kf {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.toast-enter {
+  animation: toast-enter-kf 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.toast-exit {
+  animation: toast-exit-kf 180ms ease-in forwards;
+}
+
+.toast-progress {
+  animation-name: toast-progress-kf;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
 }

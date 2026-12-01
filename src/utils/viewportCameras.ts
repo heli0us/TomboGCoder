@@ -41,13 +41,25 @@ export const ALL_PANE_IDS: readonly ViewPaneId[] = ["main", "sub1", "sub2", "sub
 
 const CAMERA_STORAGE_KEY = "tombo_gcoder_viewport_cameras_v1";
 
+/** 上下・前後・左右の直交6面ビューかどうか（true ならパースなしの平行投影を使用） */
+export function isOrthographicAngle(angle: PaneViewAngle): boolean {
+  return (
+    angle === "top" ||
+    angle === "bottom" ||
+    angle === "front" ||
+    angle === "back" ||
+    angle === "right" ||
+    angle === "left"
+  );
+}
+
 /** 角度プリセットに対応する単位方向ベクトル（ターゲット → カメラ） */
 export function getPresetDirection(angle: Exclude<PaneViewAngle, "custom">): THREE.Vector3 {
   switch (angle) {
     case "top":
-      return new THREE.Vector3(0, -0.0008, 1).normalize();
+      return new THREE.Vector3(0, -0.0001, 1).normalize();
     case "bottom":
-      return new THREE.Vector3(0, -0.0008, -1).normalize();
+      return new THREE.Vector3(0, -0.0001, -1).normalize();
     case "front":
       return new THREE.Vector3(0, -1, 0);
     case "back":
@@ -224,4 +236,47 @@ export function computeFitCameraMetrics(
   const radius = Math.max(Math.hypot(sizeX, sizeY, sizeZ) * 0.5, 25);
   const dist = (radius / Math.max(0.15, Math.sin(halfMinFov))) * marginFactor;
   return { center: new THREE.Vector3(cx, cy, cz), dist };
+}
+
+/** 平行投影カメラ用に、バウンディングボックスを指定視線方向へ射影した正確な表示半高さ・配置距離を算出 */
+export function computeOrthoFitMetrics(
+  bb: BoundingBox,
+  dirVec: THREE.Vector3,
+  paneW: number,
+  paneH: number,
+  marginFactor = 1.18,
+): { center: THREE.Vector3; halfHeight: number; camDist: number } {
+  const min = bb.valid ? bb.min : { x: -50, y: -50, z: -20 };
+  const max = bb.valid ? bb.max : { x: 100, y: 100, z: 50 };
+  const center = new THREE.Vector3(
+    (min.x + max.x) * 0.5,
+    (min.y + max.y) * 0.5,
+    (min.z + max.z) * 0.5,
+  );
+
+  // カメラ座標系の直交基底 (right, camUp, forward=dir) を構築
+  const dir = dirVec.clone().normalize();
+  const worldUp = new THREE.Vector3(0, 0, 1);
+  const right = new THREE.Vector3().crossVectors(worldUp, dir);
+  if (right.lengthSq() < 1e-10) {
+    right.set(1, 0, 0);
+  } else {
+    right.normalize();
+  }
+  const camUp = new THREE.Vector3().crossVectors(dir, right).normalize();
+
+  // バウンディングボックスの半サイズを各軸へ射影（8頂点の最大投影範囲と厳密一致）
+  const hx = Math.max((max.x - min.x) * 0.5, 5);
+  const hy = Math.max((max.y - min.y) * 0.5, 5);
+  const hz = Math.max((max.z - min.z) * 0.5, 5);
+
+  const projHalfW = Math.abs(right.x) * hx + Math.abs(right.y) * hy + Math.abs(right.z) * hz;
+  const projHalfH = Math.abs(camUp.x) * hx + Math.abs(camUp.y) * hy + Math.abs(camUp.z) * hz;
+  const projHalfD = Math.abs(dir.x) * hx + Math.abs(dir.y) * hy + Math.abs(dir.z) * hz;
+
+  const aspect = Math.max(1, paneW) / Math.max(1, paneH);
+  const halfHeight = Math.max(projHalfH, projHalfW / aspect, 10) * marginFactor;
+  // 手前クリップを絶対起こさない十分遠い距離に配置
+  const camDist = Math.max(projHalfD * 4, halfHeight * 4, 2000);
+  return { center, halfHeight, camDist };
 }

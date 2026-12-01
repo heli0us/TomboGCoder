@@ -604,6 +604,438 @@ export function getSegmentOutlinePolylines(seg: PathSegment): Point3[][] {
   return getSegmentTypedOutlines(seg).map((o) => o.points);
 }
 
+export interface ClippedToolWidthResult {
+  activeLine: THREE.LineSegments | null;
+  dimLine: THREE.LineSegments | null;
+  vertsBefore: Int32Array;
+  vertsAfter: Int32Array;
+}
+
+/**
+ * 全セグメント順（allSegments）に対応した工具径外周輪郭線バッファを構築する。
+ * 各セグメントごとの頂点オフセット (vertsBefore / vertsAfter) を返すため、
+ * 軌跡クリップON/OFFやトレース再生進捗に O(1) の GPU setDrawRange で完全連動できる。
+ */
+export function buildClippedToolWidthLines(
+  allSegments: PathSegment[],
+  visibleIdSet: ReadonlySet<number>,
+  colorByTool: boolean,
+): ClippedToolWidthResult {
+  const totalCount = allSegments.length;
+  const vertsBefore = new Int32Array(totalCount);
+  const vertsAfter = new Int32Array(totalCount);
+
+  if (totalCount === 0) {
+    return { activeLine: null, dimLine: null, vertsBefore, vertsAfter };
+  }
+
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const dimColors: number[] = [];
+  const segVertCounts = new Int32Array(totalCount);
+  const maxFloatCount = 600_000 * 3; // 30万線分（60万頂点）上限ガード
+
+  const pushLine = (
+    segIdx: number,
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    col: THREE.Color,
+    dimCol: THREE.Color,
+  ) => {
+    if (positions.length >= maxFloatCount) return;
+    positions.push(ax, ay, az, bx, by, bz);
+    colors.push(col.r, col.g, col.b, col.r, col.g, col.b);
+    dimColors.push(dimCol.r, dimCol.g, dimCol.b, dimCol.r, dimCol.g, dimCol.b);
+    segVertCounts[segIdx] += 2;
+  };
+
+  const pushArc = (
+    segIdx: number,
+    cx: number,
+    cy: number,
+    z: number,
+    r: number,
+    startAng: number,
+    sweepAng: number,
+    col: THREE.Color,
+    dimCol: THREE.Color,
+    segsPerQuarter = 4,
+  ) => {
+    if (Math.abs(sweepAng) < 1e-4) return;
+    const steps = Math.max(
+      1,
+      Math.min(20, Math.ceil((Math.abs(sweepAng) / (Math.PI * 0.5)) * segsPerQuarter)),
+    );
+    let px = cx + Math.cos(startAng) * r;
+    let py = cy + Math.sin(startAng) * r;
+    for (let k = 1; k <= steps; k++) {
+      const a = startAng + (sweepAng * k) / steps;
+      const nx = cx + Math.cos(a) * r;
+      const ny = cy + Math.sin(a) * r;
+      pushLine(segIdx, px, py, z, nx, ny, z, col, dimCol);
+      px = nx;
+      py = ny;
+    }
+  };
+
+  const pushCircle = (
+    segIdx: number,
+    cx: number,
+    cy: number,
+    z: number,
+    r: number,
+    col: THREE.Color,
+    dimCol: THREE.Color,
+  ) => {
+    const sides = 20;
+    let px = cx + r;
+    let py = cy;
+    for (let k = 1; k <= sides; k++) {
+      const a = (k / sides) * Math.PI * 2;
+      const nx = cx + Math.cos(a) * r;
+      const ny = cy + Math.sin(a) * r;
+      pushLine(segIdx, px, py, z, nx, ny, z, col, dimCol);
+      px = nx;
+      py = ny;
+    }
+  };
+
+  interface Step2D {
+    segIdx: number;
+    p0: Point3;
+    p1: Point3;
+    len: number;
+    tx: number;
+    ty: number;
+    nx: number;
+    ny: number;
+    skipLeft: boolean;
+    skipRight: boolean;
+  }
+
+  let chain: Step2D[] = [];
+  let chainRadius = 0;
+  let chainColor = new THREE.Color("#a78bfa");
+  let chainDimColor = chainColor.clone().multiplyScalar(0.28);
+
+  const flushChain = () => {
+    const n = chain.length;
+    if (n === 0) return;
+
+    const r = chainRadius;
+    const col = chainColor;
+    const dimCol = chainDimColor;
+    const first = chain[0];
+    const last = chain[n - 1];
+    const isClosed =
+      n >= 2 &&
+      Math.hypot(last.p1.x - first.p0.x, last.p1.y - first.p0.y) < 1e-3 &&
+      Math.abs(last.p1.z - first.p0.z) < 1e-3;
+
+    const lStartTrim = new Float64Array(n);
+    const lEndTrim = new Float64Array(n);
+    const rStartTrim = new Float64Array(n);
+    const rEndTrim = new Float64Array(n);
+    const jointArcs: Array<{
+      x: number;
+      y: number;
+      z: number;
+      startAng: number;
+      sweepAng: number;
+    } | null> = new Array(n).fill(null);
+
+    // 1. 全コーナーのトリム量とロールアラウンド円弧を事前計算
+    const jointCount = isClosed ? n : n - 1;
+    for (let j = 0; j < jointCount; j++) {
+      const nextIdx = (j + 1) % n;
+      const a = chain[j];
+      const b = chain[nextIdx];
+      const cross = a.tx * b.ty - a.ty * b.tx;
+      const dot = a.tx * b.tx + a.ty * b.ty;
+      const ang = Math.atan2(cross, dot); // +: 左折, -: 右折
+      const jz = a.p1.z - 0.015;
+
+      // 左側 (+N) のコーナー処理
+      if (!a.skipLeft && !b.skipLeft) {
+        if (ang < -0.02) {
+          jointArcs[j] = {
+            x: a.p1.x,
+            y: a.p1.y,
+            z: jz,
+            startAng: Math.atan2(a.ny, a.nx),
+            sweepAng: ang,
+          };
+        } else if (ang > 0.02) {
+          const trim = ang < Math.PI * 0.85 ? r * Math.tan(ang * 0.5) : Infinity;
+          if (trim <= a.len * 0.49 && trim <= b.len * 0.49) {
+            lEndTrim[j] = Math.max(lEndTrim[j], trim);
+            lStartTrim[nextIdx] = Math.max(lStartTrim[nextIdx], trim);
+          }
+        }
+      }
+
+      // 右側 (-N) のコーナー処理
+      if (!a.skipRight && !b.skipRight) {
+        if (ang > 0.02) {
+          jointArcs[j] = {
+            x: a.p1.x,
+            y: a.p1.y,
+            z: jz,
+            startAng: Math.atan2(-a.ny, -a.nx),
+            sweepAng: ang,
+          };
+        } else if (ang < -0.02) {
+          const absAng = -ang;
+          const trim = absAng < Math.PI * 0.85 ? r * Math.tan(absAng * 0.5) : Infinity;
+          if (trim <= a.len * 0.49 && trim <= b.len * 0.49) {
+            rEndTrim[j] = Math.max(rEndTrim[j], trim);
+            rStartTrim[nextIdx] = Math.max(rStartTrim[nextIdx], trim);
+          }
+        }
+      }
+    }
+
+    // 2. セグメント順 (i = 0..n-1) を厳密に保って頂点を書き出すことで setDrawRange と完全一致させる
+    for (let i = 0; i < n; i++) {
+      const s = chain[i];
+      const invLen = 1 / s.len;
+      const dz = s.p1.z - s.p0.z;
+
+      // 開いたパスの始端半円アーク
+      if (i === 0 && !isClosed) {
+        const startAng = Math.atan2(first.ny, first.nx);
+        pushArc(s.segIdx, first.p0.x, first.p0.y, first.p0.z - 0.015, r, startAng, Math.PI, col, dimCol, 6);
+      }
+
+      if (!s.skipLeft) {
+        const t0 = lStartTrim[i];
+        const t1 = lEndTrim[i];
+        if (t0 + t1 < s.len - 1e-4) {
+          const u0 = t0 * invLen;
+          const u1 = 1 - t1 * invLen;
+          pushLine(
+            s.segIdx,
+            s.p0.x + s.nx * r + s.tx * t0,
+            s.p0.y + s.ny * r + s.ty * t0,
+            s.p0.z + dz * u0 - 0.015,
+            s.p1.x + s.nx * r - s.tx * t1,
+            s.p1.y + s.ny * r - s.ty * t1,
+            s.p0.z + dz * u1 - 0.015,
+            col,
+            dimCol,
+          );
+        }
+      }
+
+      if (!s.skipRight) {
+        const t0 = rStartTrim[i];
+        const t1 = rEndTrim[i];
+        if (t0 + t1 < s.len - 1e-4) {
+          const u0 = t0 * invLen;
+          const u1 = 1 - t1 * invLen;
+          pushLine(
+            s.segIdx,
+            s.p0.x - s.nx * r + s.tx * t0,
+            s.p0.y - s.ny * r + s.ty * t0,
+            s.p0.z + dz * u0 - 0.015,
+            s.p1.x - s.nx * r - s.tx * t1,
+            s.p1.y - s.ny * r - s.ty * t1,
+            s.p0.z + dz * u1 - 0.015,
+            col,
+            dimCol,
+          );
+        }
+      }
+
+      // 区間終端のコーナー円弧
+      const ja = jointArcs[i];
+      if (ja) {
+        pushArc(s.segIdx, ja.x, ja.y, ja.z, r, ja.startAng, ja.sweepAng, col, dimCol);
+      }
+
+      // 開いたパスの終端半円アーク
+      if (i === n - 1 && !isClosed) {
+        const endAng = Math.atan2(-last.ny, -last.nx);
+        pushArc(s.segIdx, last.p1.x, last.p1.y, last.p1.z - 0.015, r, endAng, Math.PI, col, dimCol, 6);
+      }
+    }
+
+    chain = [];
+  };
+
+  let segCount = 0;
+  const drawnHoles = new Set<string>();
+
+  for (let sIdx = 0; sIdx < totalCount; sIdx++) {
+    const seg = allSegments[sIdx];
+    if (!visibleIdSet.has(seg.id)) {
+      flushChain();
+      continue;
+    }
+
+    const isCutXY =
+      seg.motionType === "linear" ||
+      seg.motionType === "arc_cw" ||
+      seg.motionType === "arc_ccw";
+    const isCanned = seg.motionType === "canned_feed";
+
+    if (!isCutXY && !isCanned) {
+      flushChain();
+      continue;
+    }
+    if (++segCount > 30000) break;
+
+    const dia = seg.modalState.toolDiameter > 0 ? seg.modalState.toolDiameter : 6.0;
+    const r = dia * 0.5;
+    const col = colorByTool ? new THREE.Color(getToolColor(seg.toolNumber)) : new THREE.Color("#a78bfa");
+    const dimCol = col.clone().multiplyScalar(0.28);
+
+    if (isCanned) {
+      flushChain();
+      const holeKey = `${seg.end.x.toFixed(2)},${seg.end.y.toFixed(2)},${seg.end.z.toFixed(2)},${r.toFixed(2)}`;
+      if (!drawnHoles.has(holeKey)) {
+        drawnHoles.add(holeKey);
+        pushCircle(sIdx, seg.end.x, seg.end.y, seg.end.z - 0.015, r, col, dimCol);
+      }
+      continue;
+    }
+
+    let skipLeft = false;
+    let skipRight = false;
+    if (seg.arcCenter && (seg.motionType === "arc_ccw" || seg.motionType === "arc_cw")) {
+      const arcR = Math.hypot(seg.start.x - seg.arcCenter.x, seg.start.y - seg.arcCenter.y);
+      if (arcR <= r + 0.05) {
+        if (seg.motionType === "arc_ccw") skipLeft = true;
+        else skipRight = true;
+      }
+    }
+
+    if (
+      chain.length > 0 &&
+      (Math.abs(chainRadius - r) > 1e-4 || !chainColor.equals(col))
+    ) {
+      flushChain();
+    }
+
+    const pts = seg.points;
+    let hadHorizontalStep = false;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-4) {
+        flushChain();
+        continue;
+      }
+      hadHorizontalStep = true;
+
+      if (chain.length > 0) {
+        const prev = chain[chain.length - 1];
+        const gap = Math.hypot(p0.x - prev.p1.x, p0.y - prev.p1.y, p0.z - prev.p1.z);
+        if (gap > 1e-3) {
+          flushChain();
+        }
+      }
+
+      if (chain.length === 0) {
+        chainRadius = r;
+        chainColor = col;
+        chainDimColor = dimCol;
+      }
+
+      const tx = dx / len;
+      const ty = dy / len;
+      chain.push({
+        segIdx: sIdx,
+        p0,
+        p1,
+        len,
+        tx,
+        ty,
+        nx: -ty,
+        ny: tx,
+        skipLeft,
+        skipRight,
+      });
+    }
+
+    // 独立した垂直プランジ（G01 Z-xx 単体でその後にXY切削が続かない穴あけマクロ等）
+    if (!hadHorizontalStep && seg.end.z < seg.start.z - 1e-4) {
+      let nextSeg: PathSegment | undefined;
+      for (let k = sIdx + 1; k < totalCount; k++) {
+        if (visibleIdSet.has(allSegments[k].id)) {
+          nextSeg = allSegments[k];
+          break;
+        }
+      }
+      const nextStartsHorizontalHere =
+        nextSeg &&
+        (nextSeg.motionType === "linear" ||
+          nextSeg.motionType === "arc_cw" ||
+          nextSeg.motionType === "arc_ccw") &&
+        Math.hypot(nextSeg.start.x - seg.end.x, nextSeg.start.y - seg.end.y) < 1e-3 &&
+        Math.hypot(nextSeg.end.x - nextSeg.start.x, nextSeg.end.y - nextSeg.start.y) > 1e-3;
+      if (!nextStartsHorizontalHere) {
+        const holeKey = `${seg.end.x.toFixed(2)},${seg.end.y.toFixed(2)},${seg.end.z.toFixed(2)},${r.toFixed(2)}`;
+        if (!drawnHoles.has(holeKey)) {
+          drawnHoles.add(holeKey);
+          pushCircle(sIdx, seg.end.x, seg.end.y, seg.end.z - 0.015, r, col, dimCol);
+        }
+      }
+    }
+  }
+
+  flushChain();
+
+  // セグメントごとの累積頂点レンジを構築
+  let cursor = 0;
+  for (let i = 0; i < totalCount; i++) {
+    vertsBefore[i] = cursor;
+    cursor += segVertCounts[i];
+    vertsAfter[i] = cursor;
+  }
+
+  if (positions.length === 0) {
+    return { activeLine: null, dimLine: null, vertsBefore, vertsAfter };
+  }
+
+  const posAttr = new THREE.Float32BufferAttribute(positions, 3);
+
+  const dimGeo = new THREE.BufferGeometry();
+  dimGeo.setAttribute("position", posAttr);
+  dimGeo.setAttribute("color", new THREE.Float32BufferAttribute(dimColors, 3));
+  const dimLine = new THREE.LineSegments(
+    dimGeo,
+    new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.34,
+    }),
+  );
+
+  const actGeo = new THREE.BufferGeometry();
+  actGeo.setAttribute("position", posAttr);
+  actGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  const activeLine = new THREE.LineSegments(
+    actGeo,
+    new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.68,
+    }),
+  );
+  activeLine.renderOrder = 1;
+
+  return { activeLine, dimLine, vertsBefore, vertsAfter };
+}
+
 /** 切削パスから本家風の工具外周輪郭線（左右オフセット線＋外角円弧＋端点半円／穴底円）を構築 */
 export function buildToolWidthFillMesh(
   segments: PathSegment[],
