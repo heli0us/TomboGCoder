@@ -1,6 +1,6 @@
 [package]
 name = "tombo-gcoder"
-version = "0.11.0"
+version = "0.12.0"
 description = "FANUC 3軸マシニングセンタ向け NCプログラムビューア＆検証ツール"
 authors = ["TomboGCoder"]
 edition = "2021"

@@ -3,11 +3,21 @@
 
 export const CSAW_STORAGE_KEY = "tombo_gcoder_ext_csaw_v1";
 
-export type CsawMode = "standard" | "precut";
+export type CsawMode = "standard" | "precut" | "modify";
+export type CsawLayoutType = "uniform" | "custom";
 export type CsawMaterial = "RF" | "FF";
 export type CsawStartC = "C0" | "C90";
 export type CsawStandardHold = "OFF" | "ON";
 export type CsawPrecutHold = "PRECUT" | "BOTH";
+
+export interface CsawPieceRect {
+  col: number;
+  row: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface CsawReplaceRule {
   id: string;
@@ -26,8 +36,14 @@ export interface CsawSettings {
 
 export interface CsawParams {
   mode: CsawMode;
+  /** 定間隔 (uniform) / 異形サイズ組み合わせ (custom) */
+  layoutType: CsawLayoutType;
   xSize: number;
   ySize: number;
+  /** 異形モード時の X 方向列幅リスト (mm) */
+  customXWidths: number[];
+  /** 異形モード時の Y 方向行高さリスト (mm) */
+  customYHeights: number[];
   cutDepth: number;
   material: CsawMaterial;
   nx: number;
@@ -55,6 +71,9 @@ export interface CsawGenerateResult {
   hNo: number;
   totalLengthM: number;
   kerf: number;
+  pieces: CsawPieceRect[];
+  totalSpanX: number;
+  totalSpanY: number;
 }
 
 export interface CsawSimSegment {
@@ -87,8 +106,11 @@ export const CSAW_CONSTANTS = {
 
 export const DEFAULT_CSAW_PARAMS: CsawParams = {
   mode: "standard",
+  layoutType: "uniform",
   xSize: 899,
   ySize: 449,
+  customXWidths: [400, 300, 150],
+  customYHeights: [350, 200],
   cutDepth: 50,
   material: "RF",
   nx: 1,
@@ -152,11 +174,21 @@ export function loadSavedCsawState(): CsawPersistedState {
             after: typeof r.after === "string" ? r.after : "",
           }))
       : createDefaultCsawReplaceRules();
+    const sanitizeDims = (arr: unknown, fallbackArr: number[]): number[] => {
+      if (!Array.isArray(arr)) return [...fallbackArr];
+      const cleaned = arr
+        .map((v) => Number(v))
+        .filter((v) => Number.isFinite(v) && v > 0);
+      return cleaned.length > 0 ? cleaned : [...fallbackArr];
+    };
     return {
       params: {
-        mode: p.mode === "precut" ? "precut" : "standard",
+        mode: p.mode === "precut" ? "precut" : p.mode === "modify" ? "modify" : "standard",
+        layoutType: p.layoutType === "custom" ? "custom" : "uniform",
         xSize: typeof p.xSize === "number" && Number.isFinite(p.xSize) ? p.xSize : fallback.params.xSize,
         ySize: typeof p.ySize === "number" && Number.isFinite(p.ySize) ? p.ySize : fallback.params.ySize,
+        customXWidths: sanitizeDims(p.customXWidths, fallback.params.customXWidths),
+        customYHeights: sanitizeDims(p.customYHeights, fallback.params.customYHeights),
         cutDepth:
           typeof p.cutDepth === "number" && Number.isFinite(p.cutDepth)
             ? p.cutDepth
@@ -221,8 +253,8 @@ export function formatNcDecimal(val: number): string {
 }
 
 interface RemTemplateData {
-  x: number;
-  y: number;
+  x: number | string;
+  y: number | string;
   z: number;
   mat: CsawMaterial;
   pcs: number;
@@ -244,6 +276,11 @@ export function parseRemFormat(format: string, data: RemTemplateData): string {
 interface ComputedGeometry {
   xLines: number[];
   yLines: number[];
+  xWidths: number[];
+  yHeights: number[];
+  pieces: CsawPieceRect[];
+  totalSpanX: number;
+  totalSpanY: number;
   travelX: number;
   travelY: number;
   totalLengthM: number;
@@ -254,52 +291,106 @@ interface ComputedGeometry {
   pcs: number;
 }
 
+/** 切込深さ (mm) から標準 H 番号を自動決定 */
+export function resolveCsawHNumber(cutDepthAbs: number): { hNo: number; warnZ: boolean } {
+  const z = Math.abs(cutDepthAbs);
+  if (z <= 50) return { hNo: 18, warnZ: false };
+  if (z <= 75) return { hNo: 19, warnZ: false };
+  if (z <= 100) return { hNo: 20, warnZ: false };
+  return { hNo: 18, warnZ: true };
+}
+
+/** 材質ごとの刃厚 (kerf) とオフセット定数 */
+export function getCsawMaterialSpec(material: CsawMaterial): {
+  kerf: number;
+  xLeft: number;
+  xRightOffset: number;
+  yBottom: number;
+  yTopOffset: number;
+} {
+  const c = CSAW_CONSTANTS;
+  if (material === "FF") {
+    const kerf = 4.0;
+    const bigM = 0.7;
+    return {
+      kerf,
+      xLeft: -bigM,
+      xRightOffset: kerf - bigM, // +3.3
+      yBottom: -(kerf - bigM), // -3.3
+      yTopOffset: bigM, // +0.7
+    };
+  }
+  const kerf = 3.4;
+  const bigM = 3.2;
+  return {
+    kerf,
+    xLeft: -c.SMALL_MARGIN, // -0.2
+    xRightOffset: bigM, // +3.2
+    yBottom: -bigM, // -3.2
+    yTopOffset: c.SMALL_MARGIN, // +0.2
+  };
+}
+
 function computeSawGeometry(p: CsawParams): ComputedGeometry {
   const c = CSAW_CONSTANTS;
   const zCutInput = Math.abs(p.cutDepth);
   const zCut = -zCutInput;
+  const { hNo, warnZ } = resolveCsawHNumber(zCutInput);
+  const spec = getCsawMaterialSpec(p.material);
+  const kerf = spec.kerf;
 
-  let hNo = 18;
-  let warnZ = false;
-  if (zCutInput <= 50) {
-    hNo = 18;
-  } else if (zCutInput <= 75) {
-    hNo = 19;
-  } else if (zCutInput <= 100) {
-    hNo = 20;
-  } else {
-    warnZ = true;
-    hNo = 18;
+  const xWidths: number[] =
+    p.layoutType === "custom"
+      ? p.customXWidths.filter((w) => Number.isFinite(w) && w > 0)
+      : Array.from({ length: Math.max(1, p.nx) }, () => p.xSize);
+  const yHeights: number[] =
+    p.layoutType === "custom"
+      ? p.customYHeights.filter((h) => Number.isFinite(h) && h > 0)
+      : Array.from({ length: Math.max(1, p.ny) }, () => p.ySize);
+
+  // X カットライン（左端 xLeft から各列幅 + 刃厚 kerf を累積）
+  const xLines: number[] = [spec.xLeft];
+  const colStarts: number[] = [];
+  let accX = 0;
+  for (let i = 0; i < xWidths.length; i++) {
+    const w = xWidths[i];
+    colStarts.push(accX);
+    const rightCut = i === 0 ? w + spec.xRightOffset : xLines[i] + kerf + w;
+    xLines.push(Number(rightCut.toFixed(4)));
+    accX += w + kerf;
   }
 
-  let kerf = 3.4;
-  let bigM = 3.2;
-  let xLeft = -c.SMALL_MARGIN;
-  let xRight = p.xSize + bigM;
-  let yBottom = -bigM;
-  let yTop = p.ySize + c.SMALL_MARGIN;
-
-  if (p.material === "FF") {
-    kerf = 4.0;
-    bigM = 0.7;
-    xLeft = -bigM;
-    xRight = p.xSize + (kerf - bigM);
-    yBottom = -(kerf - bigM);
-    yTop = p.ySize + bigM;
+  // Y カットライン（下端 yBottom から各行高さ + 刃厚 kerf を累積）
+  const yLines: number[] = [spec.yBottom];
+  const rowStarts: number[] = [];
+  let accY = 0;
+  for (let j = 0; j < yHeights.length; j++) {
+    const h = yHeights[j];
+    rowStarts.push(accY);
+    const topCut = j === 0 ? h + spec.yTopOffset : yLines[j] + kerf + h;
+    yLines.push(Number(topCut.toFixed(4)));
+    accY += h + kerf;
   }
 
-  const pitchX = p.xSize + kerf;
-  const pitchY = p.ySize + kerf;
-
-  const xLines: number[] = [xLeft];
-  for (let i = 0; i < p.nx; i++) {
-    xLines.push(xRight + i * pitchX);
+  // 2D ボード表示用の各製品ピース仕上がり矩形
+  const pieces: CsawPieceRect[] = [];
+  for (let j = 0; j < yHeights.length; j++) {
+    for (let i = 0; i < xWidths.length; i++) {
+      pieces.push({
+        col: i,
+        row: j,
+        x: colStarts[i],
+        y: rowStarts[j],
+        width: xWidths[i],
+        height: yHeights[j],
+      });
+    }
   }
 
-  const yLines: number[] = [yBottom];
-  for (let j = 0; j < p.ny; j++) {
-    yLines.push(yTop + j * pitchY);
-  }
+  const totalSpanX =
+    xWidths.reduce((a, b) => a + b, 0) + Math.max(0, xWidths.length - 1) * kerf;
+  const totalSpanY =
+    yHeights.reduce((a, b) => a + b, 0) + Math.max(0, yHeights.length - 1) * kerf;
 
   const travelX = xLines[xLines.length - 1] - xLines[0] + c.DEF_OVER;
   const travelY = yLines[yLines.length - 1] - yLines[0] + c.DEF_OVER;
@@ -308,6 +399,11 @@ function computeSawGeometry(p: CsawParams): ComputedGeometry {
   return {
     xLines,
     yLines,
+    xWidths,
+    yHeights,
+    pieces,
+    totalSpanX,
+    totalSpanY,
     travelX,
     travelY,
     totalLengthM,
@@ -315,8 +411,15 @@ function computeSawGeometry(p: CsawParams): ComputedGeometry {
     hNo,
     warnZ,
     kerf,
-    pcs: p.nx * p.ny,
+    pcs: xWidths.length * yHeights.length,
   };
+}
+
+function formatDimSummaryForRem(dims: number[]): string {
+  if (dims.length === 0) return "0";
+  const allSame = dims.every((v) => Math.abs(v - dims[0]) < 1e-6);
+  if (allSame) return String(dims[0]);
+  return dims.map((v) => String(v)).join("+");
 }
 
 function emitHoldSequence(lines: string[]): void {
@@ -388,8 +491,8 @@ function buildStandardGcodeRaw(p: CsawParams, settings: CsawSettings, g: Compute
   const oNumCell = p.oNum.trim() !== "" ? p.oNum.trim() : "????";
 
   const remSText = parseRemFormat(settings.remFormatStandard, {
-    x: p.xSize,
-    y: p.ySize,
+    x: p.layoutType === "custom" ? formatDimSummaryForRem(g.xWidths) : p.xSize,
+    y: p.layoutType === "custom" ? formatDimSummaryForRem(g.yHeights) : p.ySize,
     z: p.cutDepth,
     mat: p.material,
     pcs: g.pcs,
@@ -555,8 +658,8 @@ function buildPrecutGcodeRaw(
   const zenhanLines: string[] = [];
   const modeLabel = p.precutHold === "PRECUT" ? "PRECUT" : "BOTH";
   const remFirst = parseRemFormat(settings.remFormatPrecutFirst, {
-    x: p.xSize,
-    y: p.ySize,
+    x: p.layoutType === "custom" ? formatDimSummaryForRem(g.xWidths) : p.xSize,
+    y: p.layoutType === "custom" ? formatDimSummaryForRem(g.yHeights) : p.ySize,
     z: p.cutDepth,
     mat: p.material,
     pcs: g.pcs,
@@ -619,8 +722,8 @@ function buildPrecutGcodeRaw(
   // 後半生成
   const kouhanLines: string[] = [];
   const remSecond = parseRemFormat(settings.remFormatPrecutSecond, {
-    x: p.xSize,
-    y: p.ySize,
+    x: p.layoutType === "custom" ? formatDimSummaryForRem(g.xWidths) : p.xSize,
+    y: p.layoutType === "custom" ? formatDimSummaryForRem(g.yHeights) : p.ySize,
     z: p.cutDepth,
     mat: p.material,
     pcs: g.pcs,
@@ -734,27 +837,58 @@ export function generateCsawGcode(
   replaceRules: CsawReplaceRule[],
   baseGcode: string,
 ): CsawGenerateResult {
-  if (!Number.isFinite(params.xSize) || params.xSize <= 0 || !Number.isFinite(params.ySize) || params.ySize <= 0) {
-    return {
-      gcode: "",
-      error: "製品寸法 X / Y は 0 より大きい値を入力してください。",
-      warnZ: false,
-      pcs: 0,
-      hNo: 18,
-      totalLengthM: 0,
-      kerf: params.material === "FF" ? 4.0 : 3.4,
-    };
-  }
-  if (params.nx < 1 || params.ny < 1) {
-    return {
-      gcode: "",
-      error: "取り数 (NX / NY) は 1 以上を入力してください。",
-      warnZ: false,
-      pcs: 0,
-      hNo: 18,
-      totalLengthM: 0,
-      kerf: params.material === "FF" ? 4.0 : 3.4,
-    };
+  const kerfFallback = params.material === "FF" ? 4.0 : 3.4;
+  if (params.layoutType === "custom") {
+    const validX = params.customXWidths.filter((w) => Number.isFinite(w) && w > 0);
+    const validY = params.customYHeights.filter((h) => Number.isFinite(h) && h > 0);
+    if (validX.length === 0 || validY.length === 0) {
+      return {
+        gcode: "",
+        error: "異形組み合わせでは X 列幅・Y 行高さをそれぞれ 1 件以上（0 より大きい値）入力してください。",
+        warnZ: false,
+        pcs: 0,
+        hNo: 18,
+        totalLengthM: 0,
+        kerf: kerfFallback,
+        pieces: [],
+        totalSpanX: 0,
+        totalSpanY: 0,
+      };
+    }
+  } else {
+    if (
+      !Number.isFinite(params.xSize) ||
+      params.xSize <= 0 ||
+      !Number.isFinite(params.ySize) ||
+      params.ySize <= 0
+    ) {
+      return {
+        gcode: "",
+        error: "製品寸法 X / Y は 0 より大きい値を入力してください。",
+        warnZ: false,
+        pcs: 0,
+        hNo: 18,
+        totalLengthM: 0,
+        kerf: kerfFallback,
+        pieces: [],
+        totalSpanX: 0,
+        totalSpanY: 0,
+      };
+    }
+    if (params.nx < 1 || params.ny < 1) {
+      return {
+        gcode: "",
+        error: "取り数 (NX / NY) は 1 以上を入力してください。",
+        warnZ: false,
+        pcs: 0,
+        hNo: 18,
+        totalLengthM: 0,
+        kerf: kerfFallback,
+        pieces: [],
+        totalSpanX: 0,
+        totalSpanY: 0,
+      };
+    }
   }
 
   const geom = computeSawGeometry(params);
@@ -775,6 +909,9 @@ export function generateCsawGcode(
     hNo: geom.hNo,
     totalLengthM: geom.totalLengthM,
     kerf: geom.kerf,
+    pieces: geom.pieces,
+    totalSpanX: geom.totalSpanX,
+    totalSpanY: geom.totalSpanY,
   };
 }
 
