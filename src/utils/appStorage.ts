@@ -171,6 +171,10 @@ export function loadSavedAppPreferences(): AppPreferences {
         typeof p.editorFollowTrace === "boolean"
           ? p.editorFollowTrace
           : DEFAULT_APP_PREFERENCES.editorFollowTrace,
+      editorLinkSeekBar:
+        typeof p.editorLinkSeekBar === "boolean"
+          ? p.editorLinkSeekBar
+          : DEFAULT_APP_PREFERENCES.editorLinkSeekBar,
       defaultEncoding:
         p.defaultEncoding === "UTF-8" || p.defaultEncoding === "Shift-JIS"
           ? p.defaultEncoding
@@ -346,9 +350,10 @@ export function loadSavedDisplayOptions(): DisplayOptions {
         p.stock && typeof p.stock === "object"
           ? { ...DEFAULT_DISPLAY_OPTIONS.stock, ...p.stock }
           : DEFAULT_DISPLAY_OPTIONS.stock,
-      // ファイル固有フィルタ（O/T/D非表示・Zスライス）は毎回クリーン開始
+      // ファイル固有フィルタ（O/T/H/D非表示・Zスライス）は毎回クリーン開始
       zSliceEnabled: false,
       hiddenTools: [],
+      hiddenHNumbers: [],
       hiddenDNumbers: [],
       hiddenPrograms: [],
     };

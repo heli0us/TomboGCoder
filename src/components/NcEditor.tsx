@@ -34,6 +34,7 @@ import {
   scopedSearchExtension,
   setSearchScopeEffect,
 } from "./editorSearchPanel";
+import { computeLineDiff, type LineDiffKind } from "../utils/lineDiff";
 import type { Diagnostic } from "../types/nc";
 
 export interface EditorSelectionInfo {
@@ -44,9 +45,17 @@ export interface EditorSelectionInfo {
   selectedChars: number;
 }
 
+export interface EditorViewState {
+  scrollTop: number;
+  scrollLeft: number;
+  anchor: number;
+  head: number;
+}
+
 export interface NcEditorHandle {
   getSelectionInfo: () => EditorSelectionInfo;
   getSelectedText: () => { from: number; to: number; text: string } | null;
+  getViewState: () => EditorViewState | null;
   insertAtSelection: (text: string) => boolean;
   appendToEnd: (text: string) => boolean;
   replaceRange: (from: number, to: number, text: string) => boolean;
@@ -68,8 +77,11 @@ export interface EditorExtensionMenuItem {
 
 interface NcEditorProps {
   value: string;
+  /** 保存済みの確定テキスト（指定時、保存前の変更箇所をガター＆行ハイライト表示） */
+  savedValue?: string;
   onChange: (value: string) => void;
   documentKey?: number;
+  initialViewState?: EditorViewState | null;
   fontSize?: number;
   wordWrap?: boolean;
   followTrace?: boolean;
@@ -78,14 +90,104 @@ interface NcEditorProps {
   breakpoints: number[];
   onToggleBreakpoint: (lineNumber: number) => void;
   onLineClick?: (lineNumber: number) => void;
+  onExplicitLineJump?: (lineNumber: number) => void;
   onSelectionChange?: (info: EditorSelectionInfo) => void;
   extensionMenuItems?: EditorExtensionMenuItem[];
 }
 
-// 外部から現在トレース行・診断行・ブレイクポイントをエディタへ反映する StateEffect
+// 外部から現在トレース行・診断行・ブレイクポイント・未保存変更行をエディタへ反映する StateEffect
 const setTraceLineEffect = StateEffect.define<number | null>();
 const setDiagnosticsEffect = StateEffect.define<Diagnostic[]>();
 const setBreakpointsEffect = StateEffect.define<number[]>();
+const setDiffLinesEffect = StateEffect.define<Array<[number, LineDiffKind]>>();
+
+class DiffBarMarker extends GutterMarker {
+  readonly kind: LineDiffKind;
+  constructor(kind: LineDiffKind) {
+    super();
+    this.kind = kind;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className =
+      this.kind === "added"
+        ? "cm-diff-bar cm-diff-bar-added"
+        : this.kind === "modified"
+          ? "cm-diff-bar cm-diff-bar-modified"
+          : "cm-diff-bar cm-diff-bar-deleted";
+    el.title =
+      this.kind === "added"
+        ? "未保存の追加行"
+        : this.kind === "modified"
+          ? "未保存の変更行"
+          : "未保存の削除箇所";
+    return el;
+  }
+}
+
+const diffAddedMarker = new DiffBarMarker("added");
+const diffModifiedMarker = new DiffBarMarker("modified");
+const diffDeletedMarker = new DiffBarMarker("deleted_above");
+const diffSpacerMarker = new DiffBarMarker("modified");
+
+const diffGutterStateField = StateField.define<RangeSet<GutterMarker>>({
+  create() {
+    return RangeSet.empty;
+  },
+  update(set, tr) {
+    set = set.map(tr.changes);
+    for (const eff of tr.effects) {
+      if (eff.is(setDiffLinesEffect)) {
+        if (eff.value.length === 0) return RangeSet.empty;
+        const builder = new RangeSetBuilder<GutterMarker>();
+        for (const [lineNo, kind] of eff.value) {
+          if (lineNo >= 1 && lineNo <= tr.state.doc.lines) {
+            const line = tr.state.doc.line(lineNo);
+            const marker =
+              kind === "added"
+                ? diffAddedMarker
+                : kind === "modified"
+                  ? diffModifiedMarker
+                  : diffDeletedMarker;
+            builder.add(line.from, line.from, marker);
+          }
+        }
+        return builder.finish();
+      }
+    }
+    return set;
+  },
+});
+
+const diffLineDecorField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(decos, tr) {
+    decos = decos.map(tr.changes);
+    for (const eff of tr.effects) {
+      if (eff.is(setDiffLinesEffect)) {
+        if (eff.value.length === 0) return Decoration.none;
+        const builder = new RangeSetBuilder<Decoration>();
+        for (const [lineNo, kind] of eff.value) {
+          if (lineNo >= 1 && lineNo <= tr.state.doc.lines) {
+            const line = tr.state.doc.line(lineNo);
+            const cls =
+              kind === "added"
+                ? "cm-diff-added-line"
+                : kind === "modified"
+                  ? "cm-diff-modified-line"
+                  : "cm-diff-deleted-line";
+            builder.add(line.from, line.from, Decoration.line({ class: cls }));
+          }
+        }
+        return builder.finish();
+      }
+    }
+    return decos;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 class BreakpointMarker extends GutterMarker {
   toDOM() {
@@ -321,8 +423,10 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
   (
     {
       value,
+      savedValue,
       onChange,
       documentKey = 0,
+      initialViewState = null,
       fontSize = 13,
       wordWrap = false,
       followTrace = true,
@@ -331,6 +435,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       breakpoints,
       onToggleBreakpoint,
       onLineClick,
+      onExplicitLineJump,
       onSelectionChange,
       extensionMenuItems = [],
     },
@@ -342,12 +447,15 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
     const historyCompartmentRef = useRef<Compartment | null>(null);
     const onChangeRef = useRef(onChange);
     const onLineClickRef = useRef(onLineClick);
+    const onExplicitLineJumpRef = useRef(onExplicitLineJump);
     const onToggleBpRef = useRef(onToggleBreakpoint);
     const onSelectionChangeRef = useRef(onSelectionChange);
     const suppressEmitRef = useRef(false);
+    const prevDocKeyRef = useRef<number>(documentKey);
 
     onChangeRef.current = onChange;
     onLineClickRef.current = onLineClick;
+    onExplicitLineJumpRef.current = onExplicitLineJump;
     onToggleBpRef.current = onToggleBreakpoint;
     onSelectionChangeRef.current = onSelectionChange;
 
@@ -405,6 +513,17 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
             from,
             to,
             text: view.state.sliceDoc(from, to),
+          };
+        },
+        getViewState: () => {
+          const view = viewRef.current;
+          if (!view) return null;
+          const sel = view.state.selection.main;
+          return {
+            scrollTop: view.scrollDOM.scrollTop,
+            scrollLeft: view.scrollDOM.scrollLeft,
+            anchor: sel.anchor,
+            head: sel.head,
           };
         },
         insertAtSelection: (text: string) => {
@@ -523,6 +642,12 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       },
     });
 
+    const diffGutter = gutter({
+      class: "cm-diff-gutter",
+      markers: (v) => v.state.field(diffGutterStateField),
+      initialSpacer: () => diffSpacerMarker,
+    });
+
     const wrapComp = new Compartment();
     wordWrapCompartmentRef.current = wrapComp;
     const histComp = new Compartment();
@@ -534,6 +659,9 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
         breakpointStateField,
         breakpointGutter,
         lineNumbers(),
+        diffGutterStateField,
+        diffGutter,
+        diffLineDecorField,
         highlightActiveLineGutter(),
         highlightActiveLine(),
         histComp.of(history()),
@@ -571,6 +699,21 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       parent: containerRef.current,
     });
     viewRef.current = view;
+
+    // タブ復帰時に保存済みのカーソル・スクロール位置があれば復元する
+    if (initialViewState) {
+      const docLen = view.state.doc.length;
+      const anchor = Math.max(0, Math.min(initialViewState.anchor, docLen));
+      const head = Math.max(0, Math.min(initialViewState.head, docLen));
+      view.dispatch({ selection: { anchor, head } });
+      window.requestAnimationFrame(() => {
+        if (viewRef.current === view) {
+          view.scrollDOM.scrollTop = initialViewState.scrollTop;
+          view.scrollDOM.scrollLeft = initialViewState.scrollLeft;
+        }
+      });
+    }
+
     onSelectionChangeRef.current?.(readSelectionInfo(view));
 
     return () => {
@@ -597,11 +740,31 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
 
   // 新しくプログラムを開いた／新規作成したときに 1行目先頭へ頭出し＆履歴リセット
   useEffect(() => {
+    if (documentKey === prevDocKeyRef.current) return;
+    prevDocKeyRef.current = documentKey;
     const view = viewRef.current;
     if (!view) return;
     performScrollToTop(view, documentKey > 0);
     onSelectionChangeRef.current?.(readSelectionInfo(view));
   }, [documentKey]);
+
+  // 保存済みテキスト (savedValue) と現在テキスト (value) の行差分をガター＆行背景へ反映
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (savedValue === undefined || savedValue === value) {
+      view.dispatch({ effects: setDiffLinesEffect.of([]) });
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const v = viewRef.current;
+      if (!v) return;
+      const diff = computeLineDiff(savedValue, value);
+      const sorted = Array.from(diff.lineChanges.entries()).sort((a, b) => a[0] - b[0]);
+      v.dispatch({ effects: setDiffLinesEffect.of(sorted) });
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [value, savedValue]);
 
   // 行の折り返し設定をリアルタイム反映
   useEffect(() => {
@@ -857,7 +1020,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
             onClick={() => {
               const ln = ctxMenu.lineNumber;
               setCtxMenu(null);
-              onLineClickRef.current?.(ln);
+              (onExplicitLineJumpRef.current ?? onLineClickRef.current)?.(ln);
             }}
             className="w-full px-3 py-1 flex items-center justify-between hover:bg-[#094771] hover:text-white"
           >

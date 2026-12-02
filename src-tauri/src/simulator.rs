@@ -63,6 +63,10 @@ struct SimState {
     comp_mode: CutterCompMode,
     length_comp_code: String,
     h_number: u32,
+    /// 工具交換後に新しい H 補正／G49 が未指定のまま前工具の G43/G44 を引きずっているか
+    h_stale_after_tool_change: bool,
+    /// 現工具に対する前工具H引きずり警告を出力済みか
+    warned_stale_h_for_tool: bool,
     d_number: u32,
     tool_number: u32,
     staged_tool: Option<u32>,
@@ -105,6 +109,8 @@ impl SimState {
             comp_mode: CutterCompMode::Off,
             length_comp_code: "G49".to_string(),
             h_number: 0,
+            h_stale_after_tool_change: false,
+            warned_stale_h_for_tool: false,
             d_number: 0,
             tool_number: 0,
             staged_tool: None,
@@ -341,6 +347,7 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
     let mut seg_id = 0usize;
 
     let mut detected_tools: BTreeSet<u32> = BTreeSet::new();
+    let mut detected_h_numbers: BTreeSet<u32> = BTreeSet::new();
     let mut detected_d_numbers: BTreeSet<u32> = BTreeSet::new();
     let mut detected_programs: Vec<String> = Vec::new();
     let mut detected_programs_set: HashSet<String> = HashSet::new();
@@ -378,6 +385,7 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
             continue;
         }
 
+        let seg_start_idx = program_segments.len();
         execute_block(
             block,
             config,
@@ -388,8 +396,66 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
             &mut seg_id,
             &mut diagnostics,
             &mut detected_tools,
+            &mut detected_h_numbers,
             &mut detected_d_numbers,
         );
+
+        // 工具交換後に G49 解除や新しい G43/G44 Hxx 指定がないまま切削に入った場合は警告
+        if state.h_stale_after_tool_change && !state.warned_stale_h_for_tool {
+            let cut_seg = program_segments[seg_start_idx..].iter().find(|s| {
+                matches!(
+                    s.motion_type,
+                    MotionType::Linear
+                        | MotionType::ArcCw
+                        | MotionType::ArcCcw
+                        | MotionType::CannedFeed
+                )
+            });
+            if let Some(seg) = cut_seg {
+                state.warned_stale_h_for_tool = true;
+                diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Warning,
+                    line_number: seg.line_number,
+                    code: "H_COMP_STALE_AFTER_TOOL_CHANGE".to_string(),
+                    message: format!(
+                        "T{:02} へ交換後、新しい H 補正が指定されないまま前工具の {} H{:02} で切削しています",
+                        seg.tool_number, seg.modal_state.length_comp, seg.h_number
+                    ),
+                });
+            }
+        }
+    }
+
+    // 工具長補正 (H) の掛け忘れ診断：プログラム内で G43/G44 Hxx が使われている運用なのに
+    // G49 のまま切削動作を行った工具があれば警告する
+    if !detected_h_numbers.is_empty() {
+        let mut warned_missing_h_tools: HashSet<(String, u32)> = HashSet::new();
+        for seg in &program_segments {
+            let is_cut = matches!(
+                seg.motion_type,
+                MotionType::Linear
+                    | MotionType::ArcCw
+                    | MotionType::ArcCcw
+                    | MotionType::CannedFeed
+            );
+            if !is_cut {
+                continue;
+            }
+            if seg.modal_state.length_comp == "G49" || seg.h_number == 0 {
+                let key = (seg.program_number.clone(), seg.tool_number);
+                if warned_missing_h_tools.insert(key) {
+                    diagnostics.push(Diagnostic {
+                        severity: DiagnosticSeverity::Warning,
+                        line_number: seg.line_number,
+                        code: "H_COMP_NOT_ACTIVE_ON_CUT".to_string(),
+                        message: format!(
+                            "T{:02} の切削開始時に工具長補正 (G43/G44 H) が無効 (G49) です。Z方向干渉に注意してください",
+                            seg.tool_number
+                        ),
+                    });
+                }
+            }
+        }
     }
 
     // 工具径補正 (G40/G41/G42) を適用して補正後パスを生成
@@ -443,6 +509,7 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
         bounding_box,
         cycle_time,
         detected_tools: detected_tools.into_iter().collect(),
+        detected_h_numbers: detected_h_numbers.into_iter().collect(),
         detected_d_numbers: detected_d_numbers.into_iter().collect(),
         detected_programs,
         program_metas,
@@ -465,6 +532,7 @@ fn execute_block(
     seg_id: &mut usize,
     diagnostics: &mut Vec<Diagnostic>,
     detected_tools: &mut BTreeSet<u32>,
+    detected_h_numbers: &mut BTreeSet<u32>,
     detected_d_numbers: &mut BTreeSet<u32>,
 ) {
     // ワードを分類抽出
@@ -524,7 +592,12 @@ fn execute_block(
                 }
             }
             'H' => {
-                state.h_number = w.value.round().max(0.0) as u32;
+                let hn = w.value.round().max(0.0) as u32;
+                state.h_number = hn;
+                if hn > 0 {
+                    detected_h_numbers.insert(hn);
+                }
+                state.h_stale_after_tool_change = false;
             }
             _ => {}
         }
@@ -570,11 +643,34 @@ fn execute_block(
             400 => state.comp_mode = CutterCompMode::Off,
             410 => state.comp_mode = CutterCompMode::Left,
             420 => state.comp_mode = CutterCompMode::Right,
-            430 => state.length_comp_code = "G43".to_string(),
-            440 => state.length_comp_code = "G44".to_string(),
+            430 => {
+                state.length_comp_code = "G43".to_string();
+                state.h_stale_after_tool_change = false;
+                if state.h_number == 0 {
+                    diagnostics.push(Diagnostic {
+                        severity: DiagnosticSeverity::Warning,
+                        line_number: block.line_number,
+                        code: "H_COMP_MISSING_NUMBER".to_string(),
+                        message: "G43（工具長補正+）が指定されていますが、有効な H 番号が指定されていません (H00)".to_string(),
+                    });
+                }
+            }
+            440 => {
+                state.length_comp_code = "G44".to_string();
+                state.h_stale_after_tool_change = false;
+                if state.h_number == 0 {
+                    diagnostics.push(Diagnostic {
+                        severity: DiagnosticSeverity::Warning,
+                        line_number: block.line_number,
+                        code: "H_COMP_MISSING_NUMBER".to_string(),
+                        message: "G44（工具長補正-）が指定されていますが、有効な H 番号が指定されていません (H00)".to_string(),
+                    });
+                }
+            }
             490 => {
                 state.length_comp_code = "G49".to_string();
                 state.h_number = 0;
+                state.h_stale_after_tool_change = false;
             }
             520 => is_g52 = true,
             530 => is_g53 = true,
@@ -674,7 +770,13 @@ fn execute_block(
     {
         if let Some(staged) = state.staged_tool.take() {
             if staged > 0 {
-                state.tool_number = staged;
+                if state.tool_number != staged {
+                    state.tool_number = staged;
+                    if state.length_comp_code != "G49" && state.h_number > 0 {
+                        state.h_stale_after_tool_change = true;
+                    }
+                    state.warned_stale_h_for_tool = false;
+                }
                 detected_tools.insert(staged);
             }
         }
@@ -683,11 +785,19 @@ fn execute_block(
     // 2. 工具交換 (M06) イベント記録（プリセレクト工具を主軸へ装着）
     let mut m06_segment_idx: Option<usize> = None;
     if m_codes.contains(&6) {
+        let prev_tool = state.tool_number;
         if let Some(staged) = state.staged_tool.take() {
             state.tool_number = staged;
         }
         if use_atc_spindle {
             state.atc_spindle_active = true;
+        }
+        // 工具が切り替わった時点で前工具の G43/G44 が残っていれば「H未更新」フラグを立てる
+        if state.tool_number != prev_tool {
+            if state.length_comp_code != "G49" && state.h_number > 0 {
+                state.h_stale_after_tool_change = true;
+            }
+            state.warned_stale_h_for_tool = false;
         }
         // 新しい工具へ交換されたため前の動的オーバーライドをクリア
         state.inline_tool_override = None;
@@ -1457,6 +1567,7 @@ fn compute_cycle_time_summary(
         let t_spec = effective_tools.get(&t);
         let entry = per_tool.entry(t).or_insert_with(|| ToolSummary {
             tool_number: t,
+            h_numbers: Vec::new(),
             d_numbers: Vec::new(),
             tool_diameter: t_spec
                 .map(|s| s.diameter)
@@ -1479,6 +1590,9 @@ fn compute_cycle_time_summary(
         });
 
         entry.segment_count += 1;
+        if seg.h_number > 0 && !entry.h_numbers.contains(&seg.h_number) {
+            entry.h_numbers.push(seg.h_number);
+        }
         if seg.d_number > 0 && !entry.d_numbers.contains(&seg.d_number) {
             entry.d_numbers.push(seg.d_number);
             if let Some(&dia) = effective_diameters.get(&seg.d_number) {
@@ -1527,6 +1641,8 @@ fn compute_cycle_time_summary(
     let tools: Vec<ToolSummary> = per_tool
         .into_values()
         .map(|mut ts| {
+            ts.h_numbers.sort_unstable();
+            ts.d_numbers.sort_unstable();
             if !ts.min_z.is_finite() {
                 ts.min_z = 0.0;
                 ts.max_z = 0.0;

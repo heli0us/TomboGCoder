@@ -162,6 +162,8 @@ export interface AppPreferences {
   // NC エディタ・ファイル
   editorWordWrap: boolean;
   editorFollowTrace: boolean;
+  /** エディタの行クリックと 3D ビューのシークバーを連動リンクする */
+  editorLinkSeekBar: boolean;
   defaultEncoding: "UTF-8" | "Shift-JIS";
   defaultWatchExternal: boolean;
 
@@ -194,6 +196,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
 
   editorWordWrap: false,
   editorFollowTrace: true,
+  editorLinkSeekBar: true,
   defaultEncoding: "UTF-8",
   defaultWatchExternal: true,
 

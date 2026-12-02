@@ -383,6 +383,46 @@ body,
   box-shadow: 0 0 6px rgba(239, 68, 68, 0.75);
 }
 
+/* 保存前変更ハイライト（ガターバー＋行背景アクセント） */
+.cm-diff-gutter {
+  width: 6px;
+  min-width: 6px;
+}
+.cm-diff-gutter .cm-gutterElement {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 0 1px;
+}
+.cm-diff-bar {
+  display: block;
+  width: 3px;
+  min-height: 100%;
+  border-radius: 1px;
+}
+.cm-diff-bar-added {
+  background-color: #22c55e;
+  box-shadow: 0 0 4px rgba(34, 197, 94, 0.55);
+}
+.cm-diff-bar-modified {
+  background-color: #f59e0b;
+  box-shadow: 0 0 4px rgba(245, 158, 11, 0.55);
+}
+.cm-diff-bar-deleted {
+  background-color: transparent;
+  border-top: 3px solid #f87171;
+  width: 5px;
+}
+.cm-diff-added-line {
+  background-color: rgba(34, 197, 94, 0.13) !important;
+}
+.cm-diff-modified-line {
+  background-color: rgba(245, 158, 11, 0.13) !important;
+}
+.cm-diff-deleted-line {
+  box-shadow: inset 0 1.5px 0 rgba(248, 113, 113, 0.7);
+}
+
 /* トースト通知アニメーション */
 @keyframes toast-enter-kf {
   from {

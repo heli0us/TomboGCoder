@@ -93,7 +93,6 @@ interface DropActionModalProps {
   droppedFile: FileReadResult;
   selectionInfo: EditorSelectionInfo;
   editorOpen: boolean;
-  isDirty: boolean;
   onOpenAsNew: () => void;
   onInsertAtSelection: (stripPercent: boolean) => void;
   onAppendToEnd: (stripPercent: boolean) => void;
@@ -105,7 +104,6 @@ export const DropActionModal: React.FC<DropActionModalProps> = ({
   droppedFile,
   selectionInfo,
   editorOpen,
-  isDirty,
   onOpenAsNew,
   onInsertAtSelection,
   onAppendToEnd,
@@ -155,16 +153,11 @@ export const DropActionModal: React.FC<DropActionModalProps> = ({
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 font-semibold text-[#f1f5f9] group-hover:text-white">
                   <FolderOpen className="w-4 h-4 text-[#fbbf24]" />
-                  新しいファイルとして開く
+                  新しいタブで開く
                 </span>
-                {isDirty && (
-                  <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#fbbf24]/20 text-[#fbbf24]">
-                    未保存あり
-                  </span>
-                )}
               </div>
               <p className="text-[11px] text-[#94a3b8] leading-snug">
-                現在のプログラムを閉じて、ドロップしたNCファイルを単体で開きます。
+                現在のタブは残したまま、ドロップしたNCファイルを新しいタブで開きます。
               </p>
             </button>
 

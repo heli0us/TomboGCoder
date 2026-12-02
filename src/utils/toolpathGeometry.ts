@@ -5,8 +5,17 @@ import {
   type PathSegment,
   type Point3,
   type ToolShape,
-  getToolColor,
 } from "../types/nc";
+import {
+  AXIS_COLORS,
+  HOVER_COLORS,
+  MEASURE_COLORS,
+  TOOL_OUTLINE_COLORS,
+  TOOL_SHAPE_COLORS,
+  getMotionColorHex,
+  getToolOutlineColor,
+  getToolOutlineOpacity,
+} from "./viewportColors";
 
 export type SnapKind = "endpoint" | "midpoint" | "center" | "onpath";
 
@@ -32,21 +41,7 @@ export function snapKindLabel(kind: SnapKind): string {
 
 /** 移動種別ごとの標準カラー */
 export function getMotionColor(type: MotionType): THREE.Color {
-  switch (type) {
-    case "rapid":
-    case "canned_rapid":
-      return new THREE.Color("#f87171");
-    case "linear":
-      return new THREE.Color("#38bdf8");
-    case "arc_cw":
-      return new THREE.Color("#4ade80");
-    case "arc_ccw":
-      return new THREE.Color("#34d399");
-    case "canned_feed":
-      return new THREE.Color("#fbbf24");
-    default:
-      return new THREE.Color("#94a3b8");
-  }
+  return new THREE.Color(getMotionColorHex(type));
 }
 
 /** 2Dスクリーン空間での点と線分の最短距離と補間パラメータ t (0..1) */
@@ -335,23 +330,23 @@ export function createMeasureLabelSprite(
     deltaTokens.push({ text: axis, color: axisColor });
     deltaTokens.push({ text: val.toFixed(3), color: "#f8fafc" });
   };
-  pushAxis("ΔX ", "#f87171", data.dx);
-  pushAxis("ΔY ", "#4ade80", data.dy);
-  pushAxis("ΔZ ", "#60a5fa", data.dz);
+  pushAxis("ΔX ", AXIS_COLORS.x, data.dx);
+  pushAxis("ΔY ", AXIS_COLORS.y, data.dy);
+  pushAxis("ΔZ ", AXIS_COLORS.z, data.dz);
   if (deltaTokens.length === 0) {
     deltaTokens.push({ text: "Δ ", color: "#94a3b8" }, { text: "0.000", color: "#f8fafc" });
   }
 
   const lengthTokens: ColoredToken[] = [
-    { text: "L ", color: "#fb923c" },
-    { text: data.dist3d.toFixed(3), color: "#fef08a" },
+    { text: "L ", color: MEASURE_COLORS.labelLengthTag },
+    { text: data.dist3d.toFixed(3), color: MEASURE_COLORS.labelLengthValue },
   ];
 
   const rows: Array<{ tokens: ColoredToken[]; size: number }> =
     mode === "delta"
       ? [{ tokens: deltaTokens, size: fontSize }]
       : mode === "length"
-        ? [{ tokens: [{ text: data.dist3d.toFixed(3), color: "#fef08a" }], size: fontSize }]
+        ? [{ tokens: [{ text: data.dist3d.toFixed(3), color: MEASURE_COLORS.labelLengthValue }], size: fontSize }]
         : [
             { tokens: deltaTokens, size: fontSize },
             { tokens: lengthTokens, size: subFontSize },
@@ -398,7 +393,7 @@ export function createMeasureLabelSprite(
     ctx.fillStyle = "rgba(18, 20, 27, 0.94)";
     ctx.fill();
     ctx.lineWidth = 3.2;
-    ctx.strokeStyle = "rgba(249, 115, 22, 0.92)";
+    ctx.strokeStyle = MEASURE_COLORS.chainStrokeRgba;
     ctx.stroke();
 
     ctx.textAlign = "left";
@@ -452,9 +447,9 @@ export function buildOriginUcsGizmo(screenPx = 48): THREE.Group {
     colorNum: number;
     dir: THREE.Vector3;
   }> = [
-    { letter: "X", colorHex: "#f87171", colorNum: 0xf87171, dir: new THREE.Vector3(1, 0, 0) },
-    { letter: "Y", colorHex: "#4ade80", colorNum: 0x4ade80, dir: new THREE.Vector3(0, 1, 0) },
-    { letter: "Z", colorHex: "#60a5fa", colorNum: 0x60a5fa, dir: new THREE.Vector3(0, 0, 1) },
+    { letter: "X", colorHex: AXIS_COLORS.x, colorNum: AXIS_COLORS.xNum, dir: new THREE.Vector3(1, 0, 0) },
+    { letter: "Y", colorHex: AXIS_COLORS.y, colorNum: AXIS_COLORS.yNum, dir: new THREE.Vector3(0, 1, 0) },
+    { letter: "Z", colorHex: AXIS_COLORS.z, colorNum: AXIS_COLORS.zNum, dir: new THREE.Vector3(0, 0, 1) },
   ];
 
   const up = new THREE.Vector3(0, 1, 0);
@@ -719,7 +714,7 @@ export function buildClippedToolWidthLines(
 
   let chain: Step2D[] = [];
   let chainRadius = 0;
-  let chainColor = new THREE.Color("#a78bfa");
+  let chainColor = new THREE.Color(TOOL_OUTLINE_COLORS.default);
   let chainDimColor = chainColor.clone().multiplyScalar(0.28);
 
   const flushChain = () => {
@@ -891,7 +886,7 @@ export function buildClippedToolWidthLines(
 
     const dia = seg.modalState.toolDiameter > 0 ? seg.modalState.toolDiameter : 6.0;
     const r = dia * 0.5;
-    const col = colorByTool ? new THREE.Color(getToolColor(seg.toolNumber)) : new THREE.Color("#a78bfa");
+    const col = getToolOutlineColor(seg.toolNumber, colorByTool);
     const dimCol = col.clone().multiplyScalar(0.28);
 
     if (isCanned) {
@@ -1016,7 +1011,7 @@ export function buildClippedToolWidthLines(
     new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.34,
+      opacity: TOOL_OUTLINE_COLORS.dimOpacity,
     }),
   );
 
@@ -1028,12 +1023,123 @@ export function buildClippedToolWidthLines(
     new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.68,
+      opacity: getToolOutlineOpacity(colorByTool),
     }),
   );
   activeLine.renderOrder = 1;
 
   return { activeLine, dimLine, vertsBefore, vertsAfter };
+}
+
+/**
+ * 再生中の「現在進行中1ブロック」の部分ポリライン (partial) から、
+ * 工具径外周輪郭線（左右オフセット線＋進行先端の半円／穴あけ円）の頂点座標を軽量生成する。
+ * 毎フレーム1ブロック分のみ計算するため、60fps/120fps でも負荷はほぼゼロ。
+ */
+export function buildPartialToolWidthPositions(
+  seg: PathSegment,
+  partial: THREE.Vector3[],
+): Float32Array | null {
+  if (partial.length < 2) return null;
+  const isCutXY =
+    seg.motionType === "linear" ||
+    seg.motionType === "arc_cw" ||
+    seg.motionType === "arc_ccw";
+  const isCanned = seg.motionType === "canned_feed";
+  if (!isCutXY && !isCanned) return null;
+
+  const dia = seg.modalState.toolDiameter > 0 ? seg.modalState.toolDiameter : 6.0;
+  const r = dia * 0.5;
+  if (r <= 1e-4) return null;
+
+  const pos: number[] = [];
+
+  const pushCircle = (cx: number, cy: number, z: number) => {
+    const sides = 20;
+    let px = cx + r;
+    let py = cy;
+    for (let k = 1; k <= sides; k++) {
+      const a = (k / sides) * Math.PI * 2;
+      const nx = cx + Math.cos(a) * r;
+      const ny = cy + Math.sin(a) * r;
+      pos.push(px, py, z, nx, ny, z);
+      px = nx;
+      py = ny;
+    }
+  };
+
+  if (isCanned) {
+    const tip = partial[partial.length - 1];
+    pushCircle(tip.x, tip.y, tip.z - 0.015);
+    return new Float32Array(pos);
+  }
+
+  let skipLeft = false;
+  let skipRight = false;
+  if (seg.arcCenter && (seg.motionType === "arc_ccw" || seg.motionType === "arc_cw")) {
+    const arcR = Math.hypot(seg.start.x - seg.arcCenter.x, seg.start.y - seg.arcCenter.y);
+    if (arcR <= r + 0.05) {
+      if (seg.motionType === "arc_ccw") skipLeft = true;
+      else skipRight = true;
+    }
+  }
+
+  let lastNx = 0;
+  let lastNy = 0;
+  let hasHorizontal = false;
+  let tipPt: THREE.Vector3 | null = null;
+
+  for (let i = 0; i < partial.length - 1; i++) {
+    const p0 = partial[i];
+    const p1 = partial[i + 1];
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) continue;
+    hasHorizontal = true;
+    const tx = dx / len;
+    const ty = dy / len;
+    const nx = -ty;
+    const ny = tx;
+    lastNx = nx;
+    lastNy = ny;
+    tipPt = p1;
+
+    const z0 = p0.z - 0.015;
+    const z1 = p1.z - 0.015;
+    if (!skipLeft) {
+      pos.push(p0.x + nx * r, p0.y + ny * r, z0, p1.x + nx * r, p1.y + ny * r, z1);
+    }
+    if (!skipRight) {
+      pos.push(p0.x - nx * r, p0.y - ny * r, z0, p1.x - nx * r, p1.y - ny * r, z1);
+    }
+  }
+
+  if (hasHorizontal && tipPt) {
+    // 進行先端に工具半径Rの半円アークを描き、削り進む先端輪郭をリアルタイム表現
+    const endAng = Math.atan2(-lastNy, -lastNx);
+    const steps = 10;
+    const tz = tipPt.z - 0.015;
+    let px = tipPt.x + Math.cos(endAng) * r;
+    let py = tipPt.y + Math.sin(endAng) * r;
+    for (let k = 1; k <= steps; k++) {
+      const a = endAng + (Math.PI * k) / steps;
+      const nx = tipPt.x + Math.cos(a) * r;
+      const ny = tipPt.y + Math.sin(a) * r;
+      pos.push(px, py, tz, nx, ny, tz);
+      px = nx;
+      py = ny;
+    }
+  } else {
+    // 垂直プランジ降下中は現在Z高さに工具径リングを表示
+    const p0 = partial[0];
+    const tip = partial[partial.length - 1];
+    if (tip.z < p0.z - 1e-4) {
+      pushCircle(tip.x, tip.y, tip.z - 0.015);
+    }
+  }
+
+  return pos.length > 0 ? new Float32Array(pos) : null;
 }
 
 /** 切削パスから工具外周輪郭線（左右オフセット線＋外角円弧＋端点半円／穴底円）を構築 */
@@ -1115,7 +1221,7 @@ export function buildToolWidthFillMesh(
 
   let chain: Step2D[] = [];
   let chainRadius = 0;
-  let chainColor = new THREE.Color("#a78bfa");
+  let chainColor = new THREE.Color(TOOL_OUTLINE_COLORS.default);
 
   const flushChain = () => {
     const n = chain.length;
@@ -1256,9 +1362,7 @@ export function buildToolWidthFillMesh(
     const col =
       opts?.overrideColor !== undefined
         ? new THREE.Color(opts.overrideColor)
-        : colorByTool
-          ? new THREE.Color(getToolColor(seg.toolNumber))
-          : new THREE.Color("#a78bfa");
+        : getToolOutlineColor(seg.toolNumber, colorByTool);
 
     // 固定サイクル穴あけ（G81/G83/G84等）：穴底に工具径の真円リングを描画
     if (isCanned) {
@@ -1363,7 +1467,7 @@ export function buildToolWidthFillMesh(
   const mat = new THREE.LineBasicMaterial({
     vertexColors: true,
     transparent: true,
-    opacity: opts?.opacity ?? 0.68,
+    opacity: opts?.opacity ?? getToolOutlineOpacity(colorByTool),
     depthTest: opts?.depthTest ?? true,
   });
   return new THREE.LineSegments(geom, mat);
@@ -1378,16 +1482,7 @@ export function rebuildToolMeshes(group: THREE.Group, diameter: number, shape: T
   const fluteLen = Math.max(18, dia * 2.5);
   const shankLen = 14;
 
-  const fluteColor =
-    shape === "drill"
-      ? 0xfbbf24
-      : shape === "ball"
-        ? 0x4ade80
-        : shape === "chamfer"
-          ? 0xf472b6
-          : shape === "tap"
-            ? 0xc084fc
-            : 0x38bdf8;
+  const fluteColor = TOOL_SHAPE_COLORS[shape];
 
   const fluteMat = new THREE.MeshStandardMaterial({
     color: fluteColor,
@@ -1466,7 +1561,7 @@ export function rebuildToolMeshes(group: THREE.Group, diameter: number, shape: T
 
   const tipRingGeo = new THREE.RingGeometry(Math.max(0.2, radius - 0.35), radius, 28);
   const tipRingMat = new THREE.MeshBasicMaterial({
-    color: 0xfef08a,
+    color: HOVER_COLORS.activeSelectedBlockNum,
     side: THREE.DoubleSide,
   });
   const tipRing = new THREE.Mesh(tipRingGeo, tipRingMat);

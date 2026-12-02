@@ -12,13 +12,16 @@ import {
   Minus,
   PanelBottom,
   PanelLeft,
+  Play,
   Radio,
+  Replace,
   Settings,
   Square,
   X,
 } from "lucide-react";
 import { isTauriRuntime } from "../services/ncApi";
-import type { CameraPreset, DisplayOptions, MachineProfile } from "../types/nc";
+import type { CameraPreset, DisplayOptions, MachineProfile, ReplaceBatch } from "../types/nc";
+import type { EditorSelectionInfo } from "./NcEditor";
 
 export interface RecentFileEntry {
   path: string;
@@ -67,6 +70,9 @@ interface TopBarProps {
   onEditSelectAll: () => void;
   onInsertExternalFile: () => void;
   onOpenEditToolsPanel: () => void;
+  replaceBatches: ReplaceBatch[];
+  onRunReplaceBatch: (batch: ReplaceBatch, selectionOnly: boolean) => void;
+  editorSelection?: EditorSelectionInfo;
   csawExtensionEnabled?: boolean;
   onOpenCsawGenerator: () => void;
   // 表示系
@@ -133,6 +139,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onEditSelectAll,
   onInsertExternalFile,
   onOpenEditToolsPanel,
+  replaceBatches,
+  onRunReplaceBatch,
+  editorSelection,
   csawExtensionEnabled = true,
   onOpenCsawGenerator,
   onToggleSidebar,
@@ -159,10 +168,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [openMenu, setOpenMenu] = useState<TopMenuKey | null>(null);
   const [recentSubOpen, setRecentSubOpen] = useState(false);
   const [machineMenuOpen, setMachineMenuOpen] = useState(false);
+  const [replaceMenuOpen, setReplaceMenuOpen] = useState(false);
+  const [replaceScope, setReplaceScope] = useState<"all" | "selection">("all");
+  const [replaceQuery, setReplaceQuery] = useState("");
   const [isMaximized, setIsMaximized] = useState(false);
 
   const menuBarRef = useRef<HTMLDivElement | null>(null);
   const machineMenuRef = useRef<HTMLDivElement | null>(null);
+  const replaceMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const filteredReplaceBatches = useMemo(() => {
+    const q = replaceQuery.trim().toLowerCase();
+    if (!q) return replaceBatches;
+    return replaceBatches.filter((b) => b.name.toLowerCase().includes(q));
+  }, [replaceBatches, replaceQuery]);
+  const hasEditorSelection = (editorSelection?.selectedChars ?? 0) > 0;
 
   const mod = isMac ? "⌘" : "Ctrl+";
 
@@ -201,7 +221,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   // メニュー外クリック / Esc キーで閉じる
   useEffect(() => {
-    if (!openMenu && !machineMenuOpen) return;
+    if (!openMenu && !machineMenuOpen && !replaceMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (menuBarRef.current && !menuBarRef.current.contains(target)) {
@@ -211,12 +231,16 @@ export const TopBar: React.FC<TopBarProps> = ({
       if (machineMenuRef.current && !machineMenuRef.current.contains(target)) {
         setMachineMenuOpen(false);
       }
+      if (replaceMenuRef.current && !replaceMenuRef.current.contains(target)) {
+        setReplaceMenuOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpenMenu(null);
         setRecentSubOpen(false);
         setMachineMenuOpen(false);
+        setReplaceMenuOpen(false);
       }
     };
     window.addEventListener("mousedown", onDown);
@@ -225,12 +249,13 @@ export const TopBar: React.FC<TopBarProps> = ({
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [openMenu, machineMenuOpen]);
+  }, [openMenu, machineMenuOpen, replaceMenuOpen]);
 
   const closeMenus = () => {
     setOpenMenu(null);
     setRecentSubOpen(false);
     setMachineMenuOpen(false);
+    setReplaceMenuOpen(false);
   };
 
   const runAction = (fn: () => void) => {
@@ -768,12 +793,164 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="hidden xl:inline">自動監視</span>
           </button>
 
+          {/* 置換バッチ クイック一発実行ドロップダウン */}
+          <div ref={replaceMenuRef} className="relative">
+            <button
+              disabled={!hasDocument}
+              onClick={() => {
+                setOpenMenu(null);
+                setRecentSubOpen(false);
+                setMachineMenuOpen(false);
+                setReplaceQuery("");
+                setReplaceMenuOpen((v) => !v);
+              }}
+              className={`px-2 py-0.5 rounded border flex items-center gap-1.5 transition-colors disabled:opacity-40 ${
+                replaceMenuOpen
+                  ? "bg-[#094771] border-[#0078d4] text-white"
+                  : "bg-[#222224] border-[#323234] hover:border-[#4b5263] text-[#d4d4d4] hover:text-white"
+              }`}
+              title="クリックして置換ルールセットをワンクリック実行 (Ctrl+Z で戻せます)"
+            >
+              <Replace className="w-3.5 h-3.5 text-[#a78bfa] shrink-0" />
+              <span className="font-medium">置換</span>
+              <ChevronDown className="w-3 h-3 opacity-75 shrink-0" />
+            </button>
+
+            {replaceMenuOpen && (
+              <div className="absolute right-0 top-full mt-1 z-50 w-72 bg-[#252526] border border-[#3c3c3c] rounded-md shadow-2xl py-1 text-xs">
+                <div className="px-2.5 py-1.5 border-b border-[#323233] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8e95a2]">
+                      置換セットを一発実行
+                    </span>
+                    {/* 対象範囲ミニトグル（全体 / 選択範囲） */}
+                    <div className="inline-flex rounded bg-[#181818] border border-[#323234] p-0.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setReplaceScope("all")}
+                        className={`px-1.5 py-0 rounded transition-colors ${
+                          replaceScope === "all"
+                            ? "bg-[#094771] text-white font-medium"
+                            : "text-[#8e95a2] hover:text-white"
+                        }`}
+                      >
+                        全体
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReplaceScope("selection")}
+                        className={`px-1.5 py-0 rounded transition-colors ${
+                          replaceScope === "selection"
+                            ? "bg-[#15803d] text-white font-medium"
+                            : "text-[#8e95a2] hover:text-white"
+                        }`}
+                        title={
+                          hasEditorSelection && editorSelection
+                            ? `選択中: L${editorSelection.lineNumber}〜L${editorSelection.endLineNumber} (${editorSelection.selectedChars}文字)`
+                            : "エディタで選択した範囲内のみに適用"
+                        }
+                      >
+                        選択範囲
+                      </button>
+                    </div>
+                  </div>
+
+                  {replaceScope === "selection" && (
+                    <div
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-mono flex items-center justify-between ${
+                        hasEditorSelection
+                          ? "bg-[#0e4429]/55 text-[#86efac] border border-[#4ade80]/30"
+                          : "bg-[#422006]/55 text-[#fcd34d] border border-[#f59e0b]/30"
+                      }`}
+                    >
+                      {hasEditorSelection && editorSelection ? (
+                        <>
+                          <span>
+                            L{editorSelection.lineNumber}
+                            {editorSelection.endLineNumber !== editorSelection.lineNumber
+                              ? `〜L${editorSelection.endLineNumber}`
+                              : ""}
+                          </span>
+                          <span>{editorSelection.selectedChars}文字 選択中</span>
+                        </>
+                      ) : (
+                        <span>エディタで対象範囲を選択してください</span>
+                      )}
+                    </div>
+                  )}
+
+                  {replaceBatches.length > 5 && (
+                    <input
+                      type="text"
+                      value={replaceQuery}
+                      onChange={(e) => setReplaceQuery(e.target.value)}
+                      placeholder="置換セットを絞り込み..."
+                      autoFocus
+                      className="w-full bg-[#181818] border border-[#3c3c3c] focus:border-[#0078d4] rounded px-2 py-1 text-[11px] text-white focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <div className="max-h-64 overflow-y-auto py-0.5">
+                  {filteredReplaceBatches.length === 0 ? (
+                    <div className="px-3 py-3 text-center text-[11px] text-[#787878]">
+                      該当する置換セットがありません
+                    </div>
+                  ) : (
+                    filteredReplaceBatches.map((batch) => {
+                      const activeCount = batch.rules.filter((r) => r.enabled && r.pattern).length;
+                      const selectionOnly = replaceScope === "selection";
+                      return (
+                        <button
+                          key={batch.id}
+                          disabled={activeCount === 0}
+                          onClick={() => {
+                            setReplaceMenuOpen(false);
+                            onRunReplaceBatch(batch, selectionOnly);
+                          }}
+                          className="w-full text-left px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#094771]/70 text-[#d4d4d4] hover:text-white disabled:opacity-40 transition-colors"
+                          title={`「${batch.name}」の ${activeCount}件のルールを${selectionOnly ? "選択範囲のみに" : "ファイル全体へ"}即実行 (Ctrl+Zで戻せます)`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <Play
+                              className={`w-3 h-3 shrink-0 ${
+                                selectionOnly ? "text-[#4ade80]" : "text-[#38bdf8]"
+                              }`}
+                            />
+                            <span className="font-medium truncate">{batch.name}</span>
+                          </div>
+                          <span className="px-1.5 py-0 rounded bg-[#1e1e1e] border border-[#323236] font-mono text-[10px] text-[#94a3b8] shrink-0">
+                            {activeCount}件
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="border-t border-[#323233] pt-1 mt-0.5 px-1">
+                  <button
+                    onClick={() => {
+                      setReplaceMenuOpen(false);
+                      onOpenEditToolsPanel();
+                    }}
+                    className="w-full text-left px-2 py-1.5 rounded hover:bg-[#2a2d2e] text-[#9cdcfe] flex items-center gap-1.5 text-[11px]"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    置換ルール・定型文を編集...
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* マシンプロファイル クイック切替ドロップダウン */}
           <div ref={machineMenuRef} className="relative">
             <button
               onClick={() => {
                 setOpenMenu(null);
                 setRecentSubOpen(false);
+                setReplaceMenuOpen(false);
                 setMachineMenuOpen((v) => !v);
               }}
               className={`px-2 py-0.5 rounded border flex items-center gap-1.5 transition-colors max-w-[210px] ${

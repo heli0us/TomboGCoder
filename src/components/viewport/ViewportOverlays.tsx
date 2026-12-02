@@ -322,7 +322,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
               isCompactToolbar ? "p-1.5" : "px-2 py-0.5"
             } ${
               displayOptions.showToolWidthFill
-                ? "bg-[#38bdf8]/20 text-[#7dd3fc] ring-1 ring-[#38bdf8]/40"
+                ? "bg-[#a78bfa]/20 text-[#ddd6fe] ring-1 ring-[#a78bfa]/45"
                 : "text-[#8e95a2] hover:text-[#e2e8f0] hover:bg-[#2f333c]"
             }`}
             title="工具径輪郭表示 (T番号の工具径で外周アウトラインを描画)"

@@ -165,6 +165,7 @@ pub struct BoundingBox {
 #[serde(rename_all = "camelCase")]
 pub struct ToolSummary {
     pub tool_number: u32,
+    pub h_numbers: Vec<u32>,
     pub d_numbers: Vec<u32>,
     pub tool_diameter: f64,
     pub rapid_distance_mm: f64,
@@ -483,6 +484,7 @@ pub struct ParseResult {
     pub bounding_box: BoundingBox,
     pub cycle_time: CycleTimeSummary,
     pub detected_tools: Vec<u32>,
+    pub detected_h_numbers: Vec<u32>,
     pub detected_d_numbers: Vec<u32>,
     pub detected_programs: Vec<String>,
     /// 各 O番号ごとのコメント・先頭行番号（ソース出現順）

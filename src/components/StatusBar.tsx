@@ -93,6 +93,17 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             <span className="text-[#fbbf24]">
               T{String(activeSegment.modalState.toolNumber).padStart(2, "0")}
             </span>{" "}
+            <span
+              className={
+                activeSegment.modalState.lengthComp === "G49"
+                  ? "text-[#6e7681]"
+                  : "text-[#6ee7b7]"
+              }
+            >
+              {activeSegment.modalState.lengthComp === "G49"
+                ? "G49"
+                : `H${String(activeSegment.modalState.hNumber).padStart(2, "0")}`}
+            </span>{" "}
             D{String(activeSegment.modalState.dNumber).padStart(2, "0")}(Ø
             {activeSegment.modalState.toolDiameter.toFixed(1)}) F
             {activeSegment.modalState.feedRate.toFixed(0)} S

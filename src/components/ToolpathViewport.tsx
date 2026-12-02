@@ -20,6 +20,7 @@ import {
   type SnapPoint,
   buildClippedToolWidthLines,
   buildOriginUcsGizmo,
+  buildPartialToolWidthPositions,
   buildToolWidthFillMesh,
   createMeasureLabelSprite,
   disposeGroupChildren,
@@ -62,6 +63,15 @@ import {
   type AppPreferences,
   getViewportBgPreset,
 } from "../types/preferences";
+import {
+  HELPER_COLORS,
+  HOVER_COLORS,
+  MEASURE_COLORS,
+  MOTION_COLORS,
+  TOOL_OUTLINE_COLORS,
+  getToolOutlineColor,
+  getToolOutlineOpacity,
+} from "../utils/viewportColors";
 import { TraceBar } from "./viewport/TraceBar";
 
 interface ToolpathViewportProps {
@@ -179,6 +189,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
   const pathGroupRef = useRef<THREE.Group | null>(null);
   const activeTipLineRef = useRef<THREE.Line | null>(null);
+  const activeToolWidthLineRef = useRef<THREE.LineSegments | null>(null);
   const hoverGroupRef = useRef<THREE.Group | null>(null);
   const toolGroupRef = useRef<THREE.Group | null>(null);
   const toolBuiltKeyRef = useRef<string>("");
@@ -293,6 +304,10 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   showToolModelRef.current = displayOptions.showToolModel;
   const showToolWidthRef = useRef(displayOptions.showToolWidthFill);
   showToolWidthRef.current = displayOptions.showToolWidthFill;
+  const showCompPathRef = useRef(displayOptions.showCompensatedPath);
+  showCompPathRef.current = displayOptions.showCompensatedPath;
+  const colorByToolRef = useRef(displayOptions.colorByTool);
+  colorByToolRef.current = displayOptions.colorByTool;
   const snapToolOutlineRef = useRef(displayOptions.snapToolOutline);
   snapToolOutlineRef.current = displayOptions.snapToolOutline;
   const navModeRef = useRef<NavMode>(navMode);
@@ -321,10 +336,12 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   // フィルタ適用済みセグメント
   const visibleCompSegments = useMemo(() => {
     const hiddenT = new Set(displayOptions.hiddenTools);
+    const hiddenH = new Set(displayOptions.hiddenHNumbers);
     const hiddenD = new Set(displayOptions.hiddenDNumbers);
     const hiddenP = new Set(displayOptions.hiddenPrograms);
     return compensatedSegments.filter((s) => {
       if (hiddenT.has(s.toolNumber)) return false;
+      if (s.hNumber > 0 && hiddenH.has(s.hNumber)) return false;
       if (s.dNumber > 0 && hiddenD.has(s.dNumber)) return false;
       if (hiddenP.has(s.programNumber)) return false;
       if (
@@ -340,10 +357,12 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
   const visibleProgramSegments = useMemo(() => {
     const hiddenT = new Set(displayOptions.hiddenTools);
+    const hiddenH = new Set(displayOptions.hiddenHNumbers);
     const hiddenD = new Set(displayOptions.hiddenDNumbers);
     const hiddenP = new Set(displayOptions.hiddenPrograms);
     return programSegments.filter((s) => {
       if (hiddenT.has(s.toolNumber)) return false;
+      if (s.hNumber > 0 && hiddenH.has(s.hNumber)) return false;
       if (s.dNumber > 0 && hiddenD.has(s.dNumber)) return false;
       if (hiddenP.has(s.programNumber)) return false;
       if (s.compMode === "Off") return false;
@@ -353,6 +372,12 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   }, [programSegments, displayOptions]);
 
   const snapPoints = useMemo(() => extractSnapPoints(visibleCompSegments), [visibleCompSegments]);
+  const visibleCompIdSet = useMemo(
+    () => new Set(visibleCompSegments.map((s) => s.id)),
+    [visibleCompSegments],
+  );
+  const visibleCompIdSetRef = useRef<ReadonlySet<number>>(visibleCompIdSet);
+  visibleCompIdSetRef.current = visibleCompIdSet;
   const pickableRef = useRef<PathSegment[]>([]);
   pickableRef.current = visibleCompSegments;
   const snapPointsRef = useRef<SnapPoint[]>([]);
@@ -378,6 +403,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     const handles = pathHandlesRef.current;
     const toolGroup = toolGroupRef.current;
     const tipLine = activeTipLineRef.current;
+    const activeTwLine = activeToolWidthLineRef.current;
     const sa = seekAnimRef.current;
 
     if (segs.length === 0) {
@@ -392,6 +418,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       if (liveTimeTextRef.current) liveTimeTextRef.current.textContent = formatDuration(0);
       if (toolGroup) toolGroup.visible = false;
       if (tipLine) tipLine.visible = false;
+      if (activeTwLine) activeTwLine.visible = false;
       return;
     }
 
@@ -421,6 +448,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         if (handles.toolWidthDimLine) handles.toolWidthDimLine.visible = false;
       }
       if (tipLine) tipLine.visible = false;
+      if (activeTwLine) activeTwLine.visible = false;
       if (toolGroup) toolGroup.visible = false;
 
       if (droXRef.current) droXRef.current.textContent = lastSeg.end.x.toFixed(3);
@@ -503,12 +531,61 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           : seg.modalState.motionCode;
     }
 
+    const isSegVisible = visibleCompIdSetRef.current.has(seg.id);
+    const isRapidSeg = seg.motionType === "rapid" || seg.motionType === "canned_rapid";
+
     if (tipLine) {
-      if (partial.length >= 2) {
+      if (partial.length >= 2 && isSegVisible && showCompPathRef.current) {
         tipLine.geometry.setFromPoints(partial);
+        const mat = tipLine.material as THREE.LineBasicMaterial;
+        if (isPlayingRef.current) {
+          // 再生中はブロック本来の色でシームレスにリアルタイム伸長（終了時の色パチつきを防止）
+          const nativeCol = colorByToolRef.current
+            ? new THREE.Color(getToolColor(seg.toolNumber))
+            : getMotionColor(seg.motionType);
+          mat.color.copy(nativeCol);
+          mat.opacity = isRapidSeg ? 0.65 : 1.0;
+          mat.depthTest = true;
+          tipLine.renderOrder = 3;
+        } else {
+          // 一時停止・ステップ確認時は選択中ブロックをソフトイエローで明瞭ハイライト
+          mat.color.setHex(HOVER_COLORS.activeSelectedBlockNum);
+          mat.opacity = 1.0;
+          mat.depthTest = false;
+          tipLine.renderOrder = 10;
+        }
         tipLine.visible = true;
       } else {
         tipLine.visible = false;
+      }
+    }
+
+    if (activeTwLine) {
+      // 再生中かつブロック途中のとき、現在進行中1ブロック分の工具径輪郭をリアルタイム伸長
+      if (
+        showToolWidthRef.current &&
+        isSegVisible &&
+        progress > 0.001 &&
+        progress < 0.999 &&
+        partial.length >= 2
+      ) {
+        const partialPos = buildPartialToolWidthPositions(seg, partial);
+        if (partialPos && partialPos.length > 0) {
+          activeTwLine.geometry.setAttribute(
+            "position",
+            new THREE.BufferAttribute(partialPos, 3),
+          );
+          activeTwLine.geometry.setDrawRange(0, partialPos.length / 3);
+          activeTwLine.geometry.computeBoundingSphere();
+          const twMat = activeTwLine.material as THREE.LineBasicMaterial;
+          twMat.color.copy(getToolOutlineColor(seg.toolNumber, colorByToolRef.current));
+          twMat.opacity = getToolOutlineOpacity(colorByToolRef.current);
+          activeTwLine.visible = true;
+        } else {
+          activeTwLine.visible = false;
+        }
+      } else {
+        activeTwLine.visible = false;
       }
     }
 
@@ -1170,17 +1247,42 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     const measureGroup = new THREE.Group();
 
     const tipGeo = new THREE.BufferGeometry();
-    const tipMat = new THREE.LineBasicMaterial({ color: 0xfef08a, depthTest: false });
+    const tipMat = new THREE.LineBasicMaterial({
+      color: HOVER_COLORS.activeSelectedBlockNum,
+      transparent: true,
+      opacity: 1.0,
+      depthTest: false,
+    });
     const tipLine = new THREE.Line(tipGeo, tipMat);
     tipLine.renderOrder = 10;
     tipLine.visible = false;
 
-    scene.add(helperGroup, stockGroup, pathGroup, tipLine, hoverGroup, toolGroup, measureGroup);
+    const activeTwGeo = new THREE.BufferGeometry();
+    const activeTwMat = new THREE.LineBasicMaterial({
+      color: TOOL_OUTLINE_COLORS.defaultNum,
+      transparent: true,
+      opacity: TOOL_OUTLINE_COLORS.defaultOpacity,
+    });
+    const activeTwLine = new THREE.LineSegments(activeTwGeo, activeTwMat);
+    activeTwLine.renderOrder = 1;
+    activeTwLine.visible = false;
+
+    scene.add(
+      helperGroup,
+      stockGroup,
+      pathGroup,
+      activeTwLine,
+      tipLine,
+      hoverGroup,
+      toolGroup,
+      measureGroup,
+    );
 
     helperGroupRef.current = helperGroup;
     stockGroupRef.current = stockGroup;
     pathGroupRef.current = pathGroup;
     activeTipLineRef.current = tipLine;
+    activeToolWidthLineRef.current = activeTwLine;
     hoverGroupRef.current = hoverGroup;
     toolGroupRef.current = toolGroup;
     measureGroupRef.current = measureGroup;
@@ -1413,6 +1515,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       rendererRef.current = null;
       tipGeo.dispose();
       tipMat.dispose();
+      activeTwGeo.dispose();
+      activeTwMat.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === mountEl) {
         mountEl.removeChild(renderer.domElement);
@@ -1457,7 +1561,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         new THREE.Vector3(boundingBox.min.x, boundingBox.min.y, boundingBox.min.z),
         new THREE.Vector3(boundingBox.max.x, boundingBox.max.y, boundingBox.max.z),
       );
-      helperGroup.add(new THREE.Box3Helper(box3, new THREE.Color("#f59e0b")));
+      helperGroup.add(new THREE.Box3Helper(box3, new THREE.Color(HELPER_COLORS.boundingBox)));
     }
 
     if (boundingBox.valid && !hasAutoFittedRef.current) {
@@ -1502,7 +1606,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     }
 
     const meshMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
+      color: HELPER_COLORS.stockFill,
       metalness: 0.15,
       roughness: 0.55,
       transparent: true,
@@ -1517,7 +1621,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     const edges = new THREE.LineSegments(
       new THREE.EdgesGeometry(geom, 18),
       new THREE.LineBasicMaterial({
-        color: 0x7dd3fc,
+        color: HELPER_COLORS.stockEdge,
         transparent: true,
         opacity: Math.min(0.85, stock.opacity + 0.35),
       }),
@@ -1702,7 +1806,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         const geom = new THREE.BufferGeometry();
         geom.setAttribute("position", new THREE.Float32BufferAttribute(progPos, 3));
         const mat = new THREE.LineDashedMaterial({
-          color: 0xe879f9,
+          color: MOTION_COLORS.programPathNum,
           dashSize: 2.0,
           gapSize: 1.5,
           transparent: true,
@@ -1836,7 +1940,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     if (!hg) return;
     disposeGroupChildren(hg);
 
-    // 計測モードで「円弧中心」にスナップしているときは、その中心に属する円弧全体（分割円弧含む）を緑で明瞭にハイライト
+    // 計測モードで「円弧中心」にスナップしているときは、通常ホバーと同色のイエローで対象円弧全体（分割円弧含む）を明瞭にハイライト
     if (
       measureMode &&
       snapHover?.snap.kind === "center" &&
@@ -1847,7 +1951,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         hg,
         snapHover.snap.pos,
         snapHover.snap.sourceSegments,
-        0x4ade80,
+        MEASURE_COLORS.snap.center.num,
         displayOptions.showToolWidthFill,
         16,
       );
@@ -1858,7 +1962,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     if (!seg || seg.points.length < 2) return;
 
     const pts = seg.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-    const lineColor = measureMode ? 0xff3b30 : 0xffffff;
+    const lineColor = measureMode ? MEASURE_COLORS.hoverSegmentNum : HOVER_COLORS.segmentNum;
     const line = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(pts),
       new THREE.LineBasicMaterial({ color: lineColor, depthTest: false }),
@@ -1874,12 +1978,16 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     const hitRole = hoverInfo?.hitRole ?? "center";
 
     if (isArcWithTool) {
-      // 円弧ホバー時はツールチップの色と1対1連動（外径＝シアン、内径＝パープル）でハイライト
+      // 円弧ホバー時はツールチップの色と1対1連動（外径＝シアン、内径＝ローズピンク）でハイライト
       for (const outline of getSegmentTypedOutlines(seg)) {
         if (outline.points.length < 2) continue;
         const isOuter = outline.role === "outer";
         const isInner = outline.role === "inner";
-        const color = isOuter ? 0x38bdf8 : isInner ? 0xc084fc : 0xffffff;
+        const color = isOuter
+          ? HOVER_COLORS.arcOuterNum
+          : isInner
+            ? HOVER_COLORS.arcInnerNum
+            : HOVER_COLORS.segmentNum;
         const opacity =
           hitRole === "outer"
             ? isOuter
@@ -1930,14 +2038,14 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     };
 
     if (!measureMode) {
-      addRelDot(seg.start, 0x4ade80, 3.6, 16);
-      addRelDot(seg.end, 0xffffff, 4.0, 16);
+      addRelDot(seg.start, HOVER_COLORS.startDotNum, 3.6, 16);
+      addRelDot(seg.end, HOVER_COLORS.endDotNum, 4.0, 16);
     } else {
-      // 計測モード中はハイライト中の軌道の特徴点（端点・中点）を控えめな相対ドットでガイド表示
-      addRelDot(seg.start, 0xfef08a, 3.0, 16);
-      addRelDot(seg.end, 0xfef08a, 3.0, 16);
+      // 計測モード中はハイライト中の軌道の特徴点（端点・中点）をスナップ種別と完全一致する色でガイド表示
+      addRelDot(seg.start, MEASURE_COLORS.snap.endpoint.num, 3.0, 16);
+      addRelDot(seg.end, MEASURE_COLORS.snap.endpoint.num, 3.0, 16);
       const mid = samplePolylineAt(seg.points, 0.5).pos;
-      addRelDot(mid, 0x38bdf8, 3.2, 16);
+      addRelDot(mid, MEASURE_COLORS.snap.midpoint.num, 3.2, 16);
     }
 
     // 円弧補間 (G02/G03) の場合は円の中心マーカー（相対サイズ十字クロス＋球）と半径ガイド破線を表示
@@ -1945,7 +2053,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       const c = seg.arcCenter;
       const cVec = new THREE.Vector3(c.x, c.y, c.z);
 
-      addRelDot(c, 0xfacc15, 4.0, 17);
+      addRelDot(c, HOVER_COLORS.arcCenterNum, 4.0, 17);
 
       // 中心十字クロス（原点基準の単位長 1.0 で作り screenPx で相対スケール）
       const crossPts = [
@@ -1956,7 +2064,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       ];
       const crossLines = new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(crossPts),
-        new THREE.LineBasicMaterial({ color: 0xfacc15, depthTest: false }),
+        new THREE.LineBasicMaterial({ color: HOVER_COLORS.arcCenterNum, depthTest: false }),
       );
       crossLines.position.copy(cVec);
       crossLines.userData.screenPx = 10.5;
@@ -1975,7 +2083,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       const guideLines = new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(guidePts),
         new THREE.LineDashedMaterial({
-          color: 0xfde047,
+          color: HOVER_COLORS.arcGuideNum,
           dashSize: Math.max(0.8, radiusLen * 0.08),
           gapSize: Math.max(0.6, radiusLen * 0.06),
           transparent: true,
@@ -2015,15 +2123,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     };
 
     if (snapHover && measureMode) {
-      const color =
-        snapHover.snap.kind === "endpoint"
-          ? 0xfacc15
-          : snapHover.snap.kind === "midpoint"
-            ? 0x38bdf8
-            : snapHover.snap.kind === "center"
-              ? 0x4ade80
-              : 0xf472b6;
-      addRelMarker(snapHover.snap.pos, color, 4.8);
+      addRelMarker(snapHover.snap.pos, MEASURE_COLORS.snap[snapHover.snap.kind].num, 4.8);
     }
 
     // 確定済みの計測点が「円弧中心」の場合、どの円弧の中心を取ったか分かるよう対象円弧をオレンジでハイライト維持
@@ -2033,12 +2133,12 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           mg,
           mp.pos,
           mp.sourceSegments,
-          0xfb923c,
+          MEASURE_COLORS.committedArcOverlayNum,
           displayOptions.showToolWidthFill,
           18,
         );
       }
-      addRelMarker(mp.pos, 0xf97316, 5.2);
+      addRelMarker(mp.pos, MEASURE_COLORS.chainNum, 5.2);
     }
 
     // 確定済みチェーンの各線分（P[i]→P[i+1]）と、中点に浮かぶ長さラベルを描画
@@ -2046,7 +2146,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       const chainPts = measurePoints.map((mp) => new THREE.Vector3(mp.pos.x, mp.pos.y, mp.pos.z));
       const chainLine = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(chainPts),
-        new THREE.LineBasicMaterial({ color: 0xf97316, depthTest: false }),
+        new THREE.LineBasicMaterial({ color: MEASURE_COLORS.chainNum, depthTest: false }),
       );
       chainLine.renderOrder = 19;
       mg.add(chainLine);
@@ -2075,7 +2175,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           new THREE.Vector3(p1.x, p1.y, p1.z),
         ]),
         new THREE.LineDashedMaterial({
-          color: 0xfdba74,
+          color: MEASURE_COLORS.previewNum,
           dashSize: Math.max(0.8, segDist * 0.04),
           gapSize: Math.max(0.6, segDist * 0.03),
           depthTest: false,

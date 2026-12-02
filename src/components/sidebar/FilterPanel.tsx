@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Box, ChevronDown, ChevronRight, Circle, Sparkles } from "lucide-react";
 import {
   type DisplayOptions,
@@ -8,6 +8,11 @@ import {
   getToolColor,
 } from "../../types/nc";
 import { computeProgramStats } from "../../utils/filterResult";
+import {
+  HELPER_COLORS,
+  MOTION_COLORS,
+  TOOL_OUTLINE_COLORS,
+} from "../../utils/viewportColors";
 
 interface FilterPanelProps {
   parseResult: ParseResult | null;
@@ -80,21 +85,87 @@ const TOGGLE_ITEMS: ReadonlyArray<{
   accent?: string;
 }> = [
   { key: "showCompensatedPath", label: "補正後パス", title: "実工具中心パスを表示" },
-  { key: "showProgramPath", label: "補正前比較", title: "G41/G42 補正前パスを重ね表示", accent: "#e879f9" },
-  { key: "showToolWidthFill", label: "工具径輪郭", title: "T工具径の外周アウトライン（切削幅輪郭線）を表示" },
+  {
+    key: "showProgramPath",
+    label: "補正前比較",
+    title: "G41/G42 補正前パスを重ね表示",
+    accent: MOTION_COLORS.programPath,
+  },
+  {
+    key: "showToolWidthFill",
+    label: "工具径輪郭",
+    title: "T工具径の外周アウトライン（切削幅輪郭線）を表示",
+    accent: TOOL_OUTLINE_COLORS.default,
+  },
   {
     key: "snapToolOutline",
     label: "外径スナップ",
     title: "工具径輪郭ON時、工具外周ラインへのホバー・計測スナップを有効化",
-    accent: "#a78bfa",
+    accent: TOOL_OUTLINE_COLORS.default,
   },
-  { key: "showRapid", label: "早送り G00", title: "早送りパス (G00) を表示", accent: "#f87171" },
+  {
+    key: "showRapid",
+    label: "早送り G00",
+    title: "早送りパス (G00) を表示",
+    accent: MOTION_COLORS.rapid,
+  },
   { key: "showToolModel", label: "3D工具", title: "現在位置に3D工具モデルを表示" },
   { key: "showGrid", label: "グリッド", title: "XY基準グリッドを表示" },
-  { key: "showBoundingBox", label: "加工範囲枠", title: "XYZバウンディングボックスを表示", accent: "#fbbf24" },
-  { key: "colorByTool", label: "工具別色分", title: "工具番号 (T) ごとに色を分ける", accent: "#4ade80" },
+  {
+    key: "showBoundingBox",
+    label: "加工範囲枠",
+    title: "XYZバウンディングボックスを表示",
+    accent: HELPER_COLORS.boundingBox,
+  },
+  {
+    key: "colorByTool",
+    label: "工具別色分",
+    title: "工具番号 (T) ごとに色を分ける",
+    accent: MOTION_COLORS.arcCw,
+  },
   { key: "traceClipFuture", label: "軌跡クリップ", title: "現在トレース位置までのみ描画" },
 ];
+
+const FILTER_SECTIONS_STORAGE_KEY = "tombo_gcoder_filter_sections_v1";
+
+interface FilterSectionOpenState {
+  draw: boolean;
+  stock: boolean;
+  programs: boolean;
+  tools: boolean;
+  hNums: boolean;
+  dNums: boolean;
+  zSlice: boolean;
+}
+
+const DEFAULT_FILTER_SECTIONS: FilterSectionOpenState = {
+  draw: true,
+  stock: false,
+  programs: true,
+  tools: true,
+  hNums: false,
+  dNums: false,
+  zSlice: false,
+};
+
+function loadSavedFilterSections(): FilterSectionOpenState {
+  try {
+    const raw = window.localStorage.getItem(FILTER_SECTIONS_STORAGE_KEY);
+    if (!raw) return DEFAULT_FILTER_SECTIONS;
+    const p = JSON.parse(raw) as Partial<FilterSectionOpenState>;
+    return {
+      draw: typeof p.draw === "boolean" ? p.draw : DEFAULT_FILTER_SECTIONS.draw,
+      stock: typeof p.stock === "boolean" ? p.stock : DEFAULT_FILTER_SECTIONS.stock,
+      programs: typeof p.programs === "boolean" ? p.programs : DEFAULT_FILTER_SECTIONS.programs,
+      tools: typeof p.tools === "boolean" ? p.tools : DEFAULT_FILTER_SECTIONS.tools,
+      hNums: typeof p.hNums === "boolean" ? p.hNums : DEFAULT_FILTER_SECTIONS.hNums,
+      dNums: typeof p.dNums === "boolean" ? p.dNums : DEFAULT_FILTER_SECTIONS.dNums,
+      zSlice: typeof p.zSlice === "boolean" ? p.zSlice : DEFAULT_FILTER_SECTIONS.zSlice,
+    };
+  } catch {
+    return DEFAULT_FILTER_SECTIONS;
+  }
+}
 
 export const FilterPanel: React.FC<FilterPanelProps> = ({
   parseResult,
@@ -102,12 +173,26 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   onUpdateDisplayOptions,
   onFocusProgram,
 }) => {
-  const [openDraw, setOpenDraw] = useState(true);
-  const [openStock, setOpenStock] = useState(false);
-  const [openPrograms, setOpenPrograms] = useState(true);
-  const [openTools, setOpenTools] = useState(true);
-  const [openDNums, setOpenDNums] = useState(false);
-  const [openZSlice, setOpenZSlice] = useState(false);
+  const [sections, setSections] = useState<FilterSectionOpenState>(() =>
+    loadSavedFilterSections(),
+  );
+
+  // 表示フィルタ内すべてのセクション折りたたみ状態を自動永続化
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FILTER_SECTIONS_STORAGE_KEY, JSON.stringify(sections));
+    } catch {
+      // ignore
+    }
+  }, [sections]);
+
+  const toggleSection = (key: keyof FilterSectionOpenState) => {
+    setSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const setSectionOpen = (key: keyof FilterSectionOpenState, open: boolean) => {
+    setSections((prev) => (prev[key] === open ? prev : { ...prev, [key]: open }));
+  };
 
   const updateStock = (patch: Partial<StockConfig>) => {
     onUpdateDisplayOptions({ stock: { ...displayOptions.stock, ...patch } });
@@ -189,6 +274,15 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     });
   };
 
+  const toggleHVisibility = (hNum: number) => {
+    const exists = displayOptions.hiddenHNumbers.includes(hNum);
+    onUpdateDisplayOptions({
+      hiddenHNumbers: exists
+        ? displayOptions.hiddenHNumbers.filter((h) => h !== hNum)
+        : [...displayOptions.hiddenHNumbers, hNum],
+    });
+  };
+
   const toggleDVisibility = (dNum: number) => {
     const exists = displayOptions.hiddenDNumbers.includes(dNum);
     onUpdateDisplayOptions({
@@ -210,8 +304,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       {/* 1. 描画オプション（2列コンパクトトグルチップ） */}
       <AccordionSection
         title="描画オプション"
-        open={openDraw}
-        onToggle={() => setOpenDraw((v) => !v)}
+        open={sections.draw}
+        onToggle={() => toggleSection("draw")}
         className="shrink-0"
       >
         <div className="grid grid-cols-2 gap-1.5">
@@ -270,8 +364,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       <AccordionSection
         title="透過ストック (素材)"
         badge={displayOptions.stock.enabled ? "ON" : undefined}
-        open={openStock}
-        onToggle={() => setOpenStock((v) => !v)}
+        open={sections.stock}
+        onToggle={() => toggleSection("stock")}
         className="shrink-0"
         actions={
           <input
@@ -279,7 +373,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             checked={displayOptions.stock.enabled}
             onChange={(e) => {
               const enabled = e.target.checked;
-              if (enabled) setOpenStock(true);
+              if (enabled) setSectionOpen("stock", true);
               updateStock({ enabled });
             }}
             className="accent-[#0078d4] cursor-pointer"
@@ -446,9 +540,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         <AccordionSection
           title="プログラム番号 (O)"
           badge={parseResult.detectedPrograms.length}
-          open={openPrograms}
-          onToggle={() => setOpenPrograms((v) => !v)}
-          className={openPrograms ? "flex-1 min-h-0 flex flex-col" : "shrink-0"}
+          open={sections.programs}
+          onToggle={() => toggleSection("programs")}
+          className={sections.programs ? "flex-1 min-h-0 flex flex-col" : "shrink-0"}
           bodyClassName="flex-1 min-h-0 flex flex-col"
           actions={
             <div className="flex items-center gap-2 text-[10.5px]">
@@ -545,8 +639,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       <AccordionSection
         title="工具番号 (T)"
         badge={parseResult?.detectedTools.length ?? 0}
-        open={openTools}
-        onToggle={() => setOpenTools((v) => !v)}
+        open={sections.tools}
+        onToggle={() => toggleSection("tools")}
         className="shrink-0"
         actions={
           displayOptions.hiddenTools.length > 0 ? (
@@ -602,14 +696,64 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         )}
       </AccordionSection>
 
-      {/* 4. 径補正番号 (D) */}
+      {/* 4. 工具長補正番号 (H) */}
+      {parseResult && (parseResult.detectedHNumbers?.length ?? 0) > 0 && (
+        <AccordionSection
+          title="工具長補正 (H)"
+          badge={parseResult.detectedHNumbers.length}
+          open={sections.hNums}
+          onToggle={() => toggleSection("hNums")}
+          className="shrink-0"
+          actions={
+            displayOptions.hiddenHNumbers.length > 0 ? (
+              <button
+                onClick={() => onUpdateDisplayOptions({ hiddenHNumbers: [] })}
+                className="text-[10.5px] text-[#38bdf8] hover:underline"
+              >
+                全表示
+              </button>
+            ) : undefined
+          }
+        >
+          <div className="flex flex-wrap gap-1.5">
+            {parseResult.detectedHNumbers.map((h) => {
+              const visible = !displayOptions.hiddenHNumbers.includes(h);
+              return (
+                <button
+                  key={h}
+                  onClick={() => toggleHVisibility(h)}
+                  className={`px-2 py-0.5 rounded font-mono text-[11px] border transition-colors ${
+                    visible
+                      ? "bg-[#0e4429] border-[#34d399]/70 text-[#d1fae5]"
+                      : "bg-[#1e1e1e] border-[#323233] text-[#6e7681]"
+                  }`}
+                >
+                  H{String(h).padStart(2, "0")}
+                </button>
+              );
+            })}
+          </div>
+        </AccordionSection>
+      )}
+
+      {/* 5. 径補正番号 (D) */}
       {parseResult && parseResult.detectedDNumbers.length > 0 && (
         <AccordionSection
           title="径補正番号 (D)"
           badge={parseResult.detectedDNumbers.length}
-          open={openDNums}
-          onToggle={() => setOpenDNums((v) => !v)}
+          open={sections.dNums}
+          onToggle={() => toggleSection("dNums")}
           className="shrink-0"
+          actions={
+            displayOptions.hiddenDNumbers.length > 0 ? (
+              <button
+                onClick={() => onUpdateDisplayOptions({ hiddenDNumbers: [] })}
+                className="text-[10.5px] text-[#38bdf8] hover:underline"
+              >
+                全表示
+              </button>
+            ) : undefined
+          }
         >
           <div className="flex flex-wrap gap-1.5">
             {parseResult.detectedDNumbers.map((d) => {
@@ -636,8 +780,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       <AccordionSection
         title="Z高さスライス"
         badge={displayOptions.zSliceEnabled ? "ON" : undefined}
-        open={openZSlice}
-        onToggle={() => setOpenZSlice((v) => !v)}
+        open={sections.zSlice}
+        onToggle={() => toggleSection("zSlice")}
         className="shrink-0"
         actions={
           <input
@@ -645,7 +789,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             checked={displayOptions.zSliceEnabled}
             onChange={(e) => {
               const enabled = e.target.checked;
-              if (enabled) setOpenZSlice(true);
+              if (enabled) setSectionOpen("zSlice", true);
               onUpdateDisplayOptions({
                 zSliceEnabled: enabled,
                 zSliceMin: enabled ? zMinBound : displayOptions.zSliceMin,

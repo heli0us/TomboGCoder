@@ -218,6 +218,11 @@ export async function startWatchFile(path: string): Promise<void> {
   return invoke<void>("start_watch_file", { path });
 }
 
+/** OS のファイルマネージャ（Finder / エクスプローラー等）でファイル場所を表示 */
+export async function revealInFileManager(path: string): Promise<void> {
+  return invoke<void>("reveal_in_file_manager", { path });
+}
+
 /** 外部エディタ連動のファイル監視を停止 */
 export async function stopWatchFile(): Promise<void> {
   return invoke<void>("stop_watch_file");

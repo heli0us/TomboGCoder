@@ -87,6 +87,7 @@ export interface BoundingBox {
 
 export interface ToolSummary {
   toolNumber: number;
+  hNumbers: number[];
   dNumbers: number[];
   toolDiameter: number;
   rapidDistanceMm: number;
@@ -197,6 +198,7 @@ export interface ParseResult {
   boundingBox: BoundingBox;
   cycleTime: CycleTimeSummary;
   detectedTools: number[];
+  detectedHNumbers: number[];
   detectedDNumbers: number[];
   detectedPrograms: string[];
   programMetas?: ProgramMeta[];
@@ -254,6 +256,7 @@ export interface DisplayOptions {
   zSliceMin: number;
   zSliceMax: number;
   hiddenTools: number[];
+  hiddenHNumbers: number[];
   hiddenDNumbers: number[];
   hiddenPrograms: string[];
 }
@@ -356,6 +359,7 @@ export const DEFAULT_DISPLAY_OPTIONS: DisplayOptions = {
   zSliceMin: -50,
   zSliceMax: 100,
   hiddenTools: [],
+  hiddenHNumbers: [],
   hiddenDNumbers: [],
   hiddenPrograms: [],
 };
@@ -585,7 +589,7 @@ export const DEFAULT_AUTO_BREAK: AutoBreakConfig = {
   onErrorLine: true,
 };
 
-/** 工具番号ごとの見やすいカラーパレット */
+/** 工具番号ごとの見やすいカラーパレット（計測モードのオレンジと衝突しない8色） */
 export const TOOL_COLORS = [
   "#38bdf8",
   "#4ade80",
@@ -593,7 +597,7 @@ export const TOOL_COLORS = [
   "#c084fc",
   "#fb7185",
   "#2dd4bf",
-  "#f97316",
+  "#a3e635",
   "#818cf8",
 ];
 

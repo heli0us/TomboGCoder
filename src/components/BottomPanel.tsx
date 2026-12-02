@@ -50,6 +50,7 @@ interface BottomPanelProps {
   onJumpToLine: (lineNumber: number) => void;
   onExportCsv: () => void;
   onExportHtml: () => void;
+  onExportProgramReport?: (programNumber: string, kind: "html" | "csv") => void;
 }
 
 export const BottomPanel: React.FC<BottomPanelProps> = ({
@@ -69,8 +70,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
   onJumpToLine,
   onExportCsv,
   onExportHtml,
+  onExportProgramReport,
 }) => {
   const [showProgramTable, setShowProgramTable] = useState(true);
+  const [expandedPrograms, setExpandedPrograms] = useState<Record<string, boolean>>({});
   const diagnostics = parseResult?.diagnostics ?? [];
   const errorCount = diagnostics.filter((d) => d.severity === "error").length;
   const warnCount = diagnostics.filter((d) => d.severity === "warning").length;
@@ -395,44 +398,73 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
               {/* 複数O番号ファイル用：プログラム (O番号) 別サマリーテーブル */}
               {hasMultiPrograms && (
                 <div className="bg-[#1e1e1e] border border-[#2f2f32] rounded-md overflow-hidden">
-                  <button
-                    onClick={() => setShowProgramTable((v) => !v)}
-                    className="w-full px-2.5 py-1.5 bg-[#232428] border-b border-[#2f2f32] flex items-center justify-between text-[11px] font-semibold text-[#e2e8f0] hover:bg-[#2a2c32] transition-colors"
-                  >
-                    <span className="flex items-center gap-1.5">
+                  <div className="w-full px-2.5 py-1.5 bg-[#232428] border-b border-[#2f2f32] flex items-center justify-between gap-2 text-[11px] font-semibold text-[#e2e8f0]">
+                    <button
+                      type="button"
+                      onClick={() => setShowProgramTable((v) => !v)}
+                      className="flex items-center gap-1.5 hover:text-white transition-colors min-w-0"
+                    >
                       {showProgramTable ? (
-                        <ChevronDown className="w-3.5 h-3.5 text-[#94a3b8]" />
+                        <ChevronDown className="w-3.5 h-3.5 text-[#94a3b8] shrink-0" />
                       ) : (
-                        <ChevronRight className="w-3.5 h-3.5 text-[#94a3b8]" />
+                        <ChevronRight className="w-3.5 h-3.5 text-[#94a3b8] shrink-0" />
                       )}
-                      <FileCode2 className="w-3.5 h-3.5 text-[#dcdcaa]" />
-                      プログラム (O番号) 別サマリー ({programSummaries.length}件)
-                    </span>
-                    <span className="text-[10px] font-normal text-[#8e95a2]">
-                      行クリックで単独表示＆エディタ頭出し
-                    </span>
-                  </button>
+                      <FileCode2 className="w-3.5 h-3.5 text-[#dcdcaa] shrink-0" />
+                      <span className="truncate">
+                        プログラム (O番号) 別サマリー ({programSummaries.length}件)
+                      </span>
+                    </button>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      {showProgramTable && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const anyOpen = programSummaries.some(
+                              (ps) => expandedPrograms[ps.programNumber],
+                            );
+                            if (anyOpen) {
+                              setExpandedPrograms({});
+                            } else {
+                              const next: Record<string, boolean> = {};
+                              for (const ps of programSummaries) {
+                                if (ps.toolUsages.length > 0) next[ps.programNumber] = true;
+                              }
+                              setExpandedPrograms(next);
+                            }
+                          }}
+                          className="text-[10px] font-normal text-[#7dd3fc] hover:text-white hover:underline"
+                        >
+                          {programSummaries.some((ps) => expandedPrograms[ps.programNumber])
+                            ? "工具明細をすべて折りたたむ"
+                            : "工具明細をすべて展開"}
+                        </button>
+                      )}
+                      <span className="text-[10px] font-normal text-[#8e95a2] hidden sm:inline">
+                        行クリックで単独表示＆エディタ頭出し
+                      </span>
+                    </div>
+                  </div>
 
                   {showProgramTable && (
-                    <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                    <div className="overflow-x-auto max-h-72 overflow-y-auto">
                       <table className="w-full text-left border-collapse font-mono text-[11px]">
                         <thead className="sticky top-0 bg-[#1e1e1e] z-10">
                           <tr className="border-b border-[#323236] text-[#94a3b8] text-[10px]">
-                            <th className="py-1.5 pl-2.5 pr-2">O番号</th>
+                            <th className="py-1.5 pl-2 pr-2">O番号</th>
                             <th className="py-1.5 pr-3 font-sans">コメント</th>
                             <th className="py-1.5 pr-3 text-right">加工時間</th>
                             <th className="py-1.5 pr-3 text-right">切削距離</th>
-                            <th className="py-1.5 pr-3">使用工具</th>
+                            <th className="py-1.5 pr-3 min-w-[235px]">使用工具・時間割合</th>
                             <th className="py-1.5 pr-3 text-right">範囲 (X×Y×Z)</th>
                             <th className="py-1.5 pr-3 text-right">最小Z</th>
-                            <th className="py-1.5 pr-2.5 text-right font-sans">状態</th>
+                            <th className="py-1.5 pr-2.5 text-right font-sans">状態 / 出力</th>
                           </tr>
                         </thead>
                         <tbody>
                           {programSummaries.map((p) => {
                             const visible = !hiddenSet.has(p.programNumber);
-                            const isSolo =
-                              visible && activePrograms.length === 1;
+                            const isSolo = visible && activePrograms.length === 1;
+                            const isExpanded = Boolean(expandedPrograms[p.programNumber]);
                             const sharePct = Math.min(
                               100,
                               (p.timeSec / grandTotalTimeSec) * 100,
@@ -440,83 +472,337 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                             const dimText = p.boundingBox.valid
                               ? `${(p.boundingBox.max.x - p.boundingBox.min.x).toFixed(0)}×${(p.boundingBox.max.y - p.boundingBox.min.y).toFixed(0)}×${(p.boundingBox.max.z - p.boundingBox.min.z).toFixed(0)}`
                               : "-";
+                            const maxToolPct =
+                              p.toolUsages.length > 1
+                                ? Math.max(...p.toolUsages.map((u) => u.sharePct))
+                                : -1;
+                            const visibleChips = p.toolUsages.slice(0, 5);
+                            const overflowCount = Math.max(0, p.toolUsages.length - 5);
+
                             return (
-                              <tr
-                                key={p.programNumber}
-                                onClick={() => onSoloProgram?.(p.programNumber, p.firstLine)}
-                                className={`border-b border-[#28282b] cursor-pointer transition-colors ${
-                                  isSolo
-                                    ? "bg-[#0c4a6e]/40 hover:bg-[#0c4a6e]/55"
-                                    : visible
-                                      ? "hover:bg-[#2a2d32]"
-                                      : "opacity-45 hover:opacity-80 hover:bg-[#25272c]"
-                                }`}
-                                title={
-                                  isSolo
-                                    ? "クリックで全プログラム表示へ戻す"
-                                    : `${p.programNumber} のみ単独表示して L${p.firstLine} へ頭出し`
-                                }
-                              >
-                                <td className="py-1.5 pl-2.5 pr-2 font-semibold text-[#dcdcaa] whitespace-nowrap">
-                                  {p.programNumber}
-                                </td>
-                                <td className="py-1.5 pr-3 font-sans text-[#cbd5e1] truncate max-w-[200px]">
-                                  {p.comment || <span className="text-[#5a606c]">-</span>}
-                                </td>
-                                <td className="py-1.5 pr-3 text-right whitespace-nowrap">
-                                  <div className="inline-flex flex-col items-end gap-0.5">
-                                    <span className="text-[#38bdf8] font-semibold">
-                                      {formatDuration(p.timeSec)}
-                                    </span>
-                                    <span className="w-14 h-1 rounded-full bg-[#2a2d34] overflow-hidden block">
-                                      <span
-                                        className="h-full bg-[#38bdf8] block"
-                                        style={{ width: `${Math.max(3, sharePct)}%` }}
-                                      />
-                                    </span>
-                                  </div>
-                                </td>
-                                <td className="py-1.5 pr-3 text-right text-[#4ade80] whitespace-nowrap">
-                                  {p.cutDistanceMm.toFixed(1)} mm
-                                </td>
-                                <td className="py-1.5 pr-3">
-                                  <div className="flex flex-wrap gap-1 max-w-[180px]">
-                                    {p.toolNumbers.length > 0 ? (
-                                      p.toolNumbers.map((tn) => (
-                                        <span
-                                          key={tn}
-                                          className="inline-flex items-center gap-1 px-1 py-0 rounded bg-[#25262b] border border-[#34363d] text-[10px] text-[#e2e8f0]"
+                              <React.Fragment key={p.programNumber}>
+                                <tr
+                                  onClick={() => onSoloProgram?.(p.programNumber, p.firstLine)}
+                                  className={`border-b border-[#28282b] cursor-pointer transition-colors ${
+                                    isSolo
+                                      ? "bg-[#0c4a6e]/40 hover:bg-[#0c4a6e]/55"
+                                      : visible
+                                        ? "hover:bg-[#2a2d32]"
+                                        : "opacity-45 hover:opacity-80 hover:bg-[#25272c]"
+                                  }`}
+                                  title={
+                                    isSolo
+                                      ? "クリックで全プログラム表示へ戻す"
+                                      : `${p.programNumber} のみ単独表示して L${p.firstLine} へ頭出し`
+                                  }
+                                >
+                                  <td className="py-1.5 pl-1.5 pr-2 font-semibold text-[#dcdcaa] whitespace-nowrap align-top">
+                                    <div className="flex items-center gap-1">
+                                      {p.toolUsages.length > 0 ? (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setExpandedPrograms((prev) => ({
+                                              ...prev,
+                                              [p.programNumber]: !prev[p.programNumber],
+                                            }));
+                                          }}
+                                          className="p-0.5 rounded hover:bg-[#3a3d46] text-[#94a3b8] hover:text-white transition-colors"
+                                          title={
+                                            isExpanded
+                                              ? "この O番号の工具明細を折りたたむ"
+                                              : "この O番号の工具別明細を展開"
+                                          }
                                         >
-                                          <span
-                                            className="w-1.5 h-1.5 rounded-full"
-                                            style={{ backgroundColor: getToolColor(tn) }}
-                                          />
-                                          T{String(tn).padStart(2, "0")}
-                                        </span>
-                                      ))
+                                          {isExpanded ? (
+                                            <ChevronDown className="w-3 h-3" />
+                                          ) : (
+                                            <ChevronRight className="w-3 h-3" />
+                                          )}
+                                        </button>
+                                      ) : (
+                                        <span className="w-4 inline-block" />
+                                      )}
+                                      <span>{p.programNumber}</span>
+                                    </div>
+                                  </td>
+                                  <td className="py-1.5 pr-3 font-sans text-[#cbd5e1] truncate max-w-[180px] align-top">
+                                    {p.comment || <span className="text-[#5a606c]">-</span>}
+                                  </td>
+                                  <td className="py-1.5 pr-3 text-right whitespace-nowrap align-top">
+                                    <div className="inline-flex flex-col items-end gap-0.5">
+                                      <span className="text-[#38bdf8] font-semibold">
+                                        {formatDuration(p.timeSec)}
+                                      </span>
+                                      <span className="w-14 h-1 rounded-full bg-[#2a2d34] overflow-hidden block">
+                                        <span
+                                          className="h-full bg-[#38bdf8] block"
+                                          style={{ width: `${Math.max(3, sharePct)}%` }}
+                                        />
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="py-1.5 pr-3 text-right text-[#4ade80] whitespace-nowrap align-top">
+                                    {p.cutDistanceMm.toFixed(1)} mm
+                                  </td>
+                                  <td className="py-1.5 pr-3 align-top">
+                                    {p.toolUsages.length > 0 ? (
+                                      <div className="space-y-1.5 min-w-[225px] max-w-[340px]">
+                                        {/* シークバー風の実行順・工具カラー時間割合バー */}
+                                        <div className="w-full h-2.5 rounded-full overflow-hidden flex bg-[#25272d] ring-1 ring-[#353944]">
+                                          {p.toolTimeline.map((span, sIdx) => {
+                                            const hText =
+                                              span.hNumbers.length > 0
+                                                ? ` / ${span.hNumbers.map((h) => `H${String(h).padStart(2, "0")}`).join(",")}`
+                                                : "";
+                                            const diaText =
+                                              span.toolDiameter > 0
+                                                ? ` Ø${span.toolDiameter.toFixed(1)}`
+                                                : "";
+                                            const nameText = span.commentHint
+                                              ? ` [${span.commentHint}]`
+                                              : "";
+                                            const spanTip = `T${String(span.toolNumber).padStart(2, "0")}${diaText}${hText}${nameText} — ${formatDuration(span.timeSec)} (${span.sharePct.toFixed(1)}%) · 切削 ${span.cutDistanceMm.toFixed(1)}mm`;
+                                            return (
+                                              <div
+                                                key={`${span.toolNumber}-${sIdx}`}
+                                                style={{
+                                                  width: `${Math.max(1.5, span.sharePct)}%`,
+                                                  minWidth: "3px",
+                                                  backgroundColor:
+                                                    span.toolNumber > 0
+                                                      ? getToolColor(span.toolNumber)
+                                                      : "#64748b",
+                                                }}
+                                                className="h-full border-r border-[#16181e]/75 last:border-r-0 transition-[filter] hover:brightness-125"
+                                                title={spanTip}
+                                              />
+                                            );
+                                          })}
+                                        </div>
+
+                                        {/* 工具別割合チップ（ホバーで径・H/D・時間・距離を即確認） */}
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          {visibleChips.map((u) => {
+                                            const isTop =
+                                              maxToolPct > 0 && u.sharePct >= maxToolPct - 0.05;
+                                            const pctText =
+                                              u.sharePct >= 10
+                                                ? `${Math.round(u.sharePct)}%`
+                                                : `${u.sharePct.toFixed(1)}%`;
+                                            const hText =
+                                              u.hNumbers.length > 0
+                                                ? ` H${u.hNumbers.map((h) => String(h).padStart(2, "0")).join(",")}`
+                                                : "";
+                                            const dText =
+                                              u.dNumbers.length > 0
+                                                ? ` D${u.dNumbers.map((d) => String(d).padStart(2, "0")).join(",")}`
+                                                : "";
+                                            const tip = [
+                                              `T${String(u.toolNumber).padStart(2, "0")}${u.toolDiameter > 0 ? ` (Ø${u.toolDiameter.toFixed(1)})` : ""}${hText}${dText}`,
+                                              u.commentHint ? `工具名: ${u.commentHint}` : "",
+                                              `時間: ${formatDuration(u.timeSec)} (${u.sharePct.toFixed(1)}%) / 切削: ${u.cutDistanceMm.toFixed(1)}mm / 最小Z: ${u.minZ.toFixed(2)}`,
+                                            ]
+                                              .filter(Boolean)
+                                              .join("\n");
+                                            return (
+                                              <span
+                                                key={u.toolNumber}
+                                                title={tip}
+                                                className={`inline-flex items-center gap-1 px-1.5 py-0 rounded border text-[10px] leading-4 ${
+                                                  isTop
+                                                    ? "bg-[#2a2e38] border-[#4b5563] text-white"
+                                                    : "bg-[#23252b] border-[#32353d] text-[#cbd5e1]"
+                                                }`}
+                                              >
+                                                <span
+                                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                                  style={{
+                                                    backgroundColor:
+                                                      u.toolNumber > 0
+                                                        ? getToolColor(u.toolNumber)
+                                                        : "#64748b",
+                                                  }}
+                                                />
+                                                <span>
+                                                  T{String(u.toolNumber).padStart(2, "0")}
+                                                </span>
+                                                <span className="text-[#8e95a2] tabular-nums">
+                                                  {pctText}
+                                                </span>
+                                              </span>
+                                            );
+                                          })}
+                                          {overflowCount > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setExpandedPrograms((prev) => ({
+                                                  ...prev,
+                                                  [p.programNumber]: !prev[p.programNumber],
+                                                }));
+                                              }}
+                                              className="px-1.5 py-0 rounded bg-[#1d283a] border border-[#38bdf8]/40 text-[9.5px] text-[#7dd3fc] hover:text-white leading-4"
+                                              title="クリックして全工具の明細を展開"
+                                            >
+                                              +{overflowCount}本
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
                                     ) : (
                                       <span className="text-[#5a606c]">-</span>
                                     )}
-                                  </div>
-                                </td>
-                                <td className="py-1.5 pr-3 text-right text-[#cbd5e1] whitespace-nowrap">
-                                  {dimText}
-                                </td>
-                                <td className="py-1.5 pr-3 text-right text-[#fbbf24] whitespace-nowrap">
-                                  {p.count > 0 ? p.minZ.toFixed(2) : "-"}
-                                </td>
-                                <td className="py-1.5 pr-2.5 text-right font-sans whitespace-nowrap">
-                                  {isSolo ? (
-                                    <span className="px-1.5 py-0.5 rounded bg-[#0078d4] text-white text-[9.5px] font-medium">
-                                      単独表示中
-                                    </span>
-                                  ) : visible ? (
-                                    <span className="text-[10px] text-[#8e95a2]">表示中</span>
-                                  ) : (
-                                    <span className="text-[10px] text-[#5a606c]">非表示</span>
-                                  )}
-                                </td>
-                              </tr>
+                                  </td>
+                                  <td className="py-1.5 pr-3 text-right text-[#cbd5e1] whitespace-nowrap align-top">
+                                    {dimText}
+                                  </td>
+                                  <td className="py-1.5 pr-3 text-right text-[#fbbf24] whitespace-nowrap align-top">
+                                    {p.count > 0 ? p.minZ.toFixed(2) : "-"}
+                                  </td>
+                                  <td className="py-1.5 pr-2.5 text-right font-sans whitespace-nowrap align-top">
+                                    <div className="inline-flex items-center justify-end gap-1.5">
+                                      {isSolo ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-[#0078d4] text-white text-[9.5px] font-medium">
+                                          単独表示中
+                                        </span>
+                                      ) : visible ? (
+                                        <span className="text-[10px] text-[#8e95a2]">表示中</span>
+                                      ) : (
+                                        <span className="text-[10px] text-[#5a606c]">非表示</span>
+                                      )}
+                                      {onExportProgramReport && (
+                                        <span className="inline-flex items-center gap-0.5 ml-1">
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onExportProgramReport(p.programNumber, "html");
+                                            }}
+                                            className="px-1.5 py-0.5 rounded bg-[#252830] hover:bg-[#094771] border border-[#353a46] hover:border-[#38bdf8]/60 text-[9.5px] font-mono text-[#7dd3fc] hover:text-white transition-colors"
+                                            title={`${p.programNumber} 専用の HTML レポートを出力`}
+                                          >
+                                            HTML
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onExportProgramReport(p.programNumber, "csv");
+                                            }}
+                                            className="px-1.5 py-0.5 rounded bg-[#252830] hover:bg-[#14532d] border border-[#353a46] hover:border-[#4ade80]/60 text-[9.5px] font-mono text-[#86efac] hover:text-white transition-colors"
+                                            title={`${p.programNumber} 専用の CSV レポートを出力`}
+                                          >
+                                            CSV
+                                          </button>
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+
+                                {/* 展開時：この O番号専用の工具内訳ミニテーブル */}
+                                {isExpanded && p.toolUsages.length > 0 && (
+                                  <tr className="border-b border-[#2c2f38] bg-[#16181e]">
+                                    <td colSpan={8} className="px-4 py-2">
+                                      <div className="rounded border border-[#2a2e38] bg-[#1b1d24] overflow-hidden">
+                                        <table className="w-full text-left border-collapse font-mono text-[10.5px]">
+                                          <thead>
+                                            <tr className="border-b border-[#2b2f3a] text-[#7c8594] text-[9.5px] bg-[#181a20]">
+                                              <th className="py-1 pl-2.5 pr-2">工具</th>
+                                              <th className="py-1 pr-2">H番号</th>
+                                              <th className="py-1 pr-2">D番号 / 径</th>
+                                              <th className="py-1 pr-3 min-w-[170px]">
+                                                時間・割合 ({p.programNumber} 内)
+                                              </th>
+                                              <th className="py-1 pr-2.5 text-right">切削距離</th>
+                                              <th className="py-1 pr-2.5 text-right">最小Z</th>
+                                              <th className="py-1 pr-2 font-sans">工具コメント</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody>
+                                            {p.toolUsages.map((u) => {
+                                              const tColor =
+                                                u.toolNumber > 0
+                                                  ? getToolColor(u.toolNumber)
+                                                  : "#64748b";
+                                              return (
+                                                <tr
+                                                  key={u.toolNumber}
+                                                  className="border-b border-[#242731] last:border-b-0 hover:bg-[#23262f]"
+                                                >
+                                                  <td className="py-1 pl-2.5 pr-2 font-semibold whitespace-nowrap">
+                                                    <span className="inline-flex items-center gap-1.5 text-[#e2e8f0]">
+                                                      <span
+                                                        className="w-2 h-2 rounded-full shrink-0"
+                                                        style={{ backgroundColor: tColor }}
+                                                      />
+                                                      T{String(u.toolNumber).padStart(2, "0")}
+                                                    </span>
+                                                  </td>
+                                                  <td className="py-1 pr-2 text-[#6ee7b7] whitespace-nowrap">
+                                                    {u.hNumbers.length > 0
+                                                      ? u.hNumbers
+                                                          .map(
+                                                            (h) => `H${String(h).padStart(2, "0")}`,
+                                                          )
+                                                          .join(",")
+                                                      : <span className="text-[#5a606c]">-</span>}
+                                                  </td>
+                                                  <td className="py-1 pr-2 text-[#cbd5e1] whitespace-nowrap">
+                                                    {u.dNumbers.length > 0
+                                                      ? u.dNumbers
+                                                          .map(
+                                                            (d) => `D${String(d).padStart(2, "0")}`,
+                                                          )
+                                                          .join(",")
+                                                      : "-"}{" "}
+                                                    {u.toolDiameter > 0
+                                                      ? `(Ø${u.toolDiameter.toFixed(1)})`
+                                                      : ""}
+                                                  </td>
+                                                  <td className="py-1 pr-3">
+                                                    <div className="flex items-center gap-2">
+                                                      <span className="flex-1 h-1.5 rounded-full bg-[#272a33] overflow-hidden min-w-[60px]">
+                                                        <span
+                                                          className="h-full block rounded-full"
+                                                          style={{
+                                                            width: `${Math.max(3, u.sharePct)}%`,
+                                                            backgroundColor: tColor,
+                                                          }}
+                                                        />
+                                                      </span>
+                                                      <span className="text-[#38bdf8] tabular-nums w-12 text-right">
+                                                        {formatDuration(u.timeSec)}
+                                                      </span>
+                                                      <span className="text-[#94a3b8] tabular-nums w-10 text-right">
+                                                        {u.sharePct.toFixed(1)}%
+                                                      </span>
+                                                    </div>
+                                                  </td>
+                                                  <td className="py-1 pr-2.5 text-right text-[#4ade80] whitespace-nowrap">
+                                                    {u.cutDistanceMm.toFixed(1)} mm
+                                                  </td>
+                                                  <td className="py-1 pr-2.5 text-right text-[#fbbf24] whitespace-nowrap">
+                                                    {u.minZ.toFixed(2)}
+                                                  </td>
+                                                  <td className="py-1 pr-2 font-sans text-[#94a3b8] truncate max-w-[200px]">
+                                                    {u.commentHint || (
+                                                      <span className="text-[#5a606c]">-</span>
+                                                    )}
+                                                  </td>
+                                                </tr>
+                                              );
+                                            })}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
                             );
                           })}
                         </tbody>
@@ -543,6 +829,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   <thead>
                     <tr className="border-b border-[#3c3c3c] text-[#94a3b8] text-[10.5px]">
                       <th className="py-1 pr-3">工具</th>
+                      <th className="py-1 pr-3">H番号</th>
                       <th className="py-1 pr-3">D番号 / 径</th>
                       <th className="py-1 pr-3 text-right">切削距離</th>
                       <th className="py-1 pr-3 text-right">早送り距離</th>
@@ -564,6 +851,11 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                             style={{ backgroundColor: getToolColor(t.toolNumber) }}
                           />
                           T{String(t.toolNumber).padStart(2, "0")}
+                        </td>
+                        <td className="py-1 pr-3 text-[#6ee7b7]">
+                          {(t.hNumbers?.length ?? 0) > 0
+                            ? t.hNumbers.map((h) => `H${String(h).padStart(2, "0")}`).join(",")
+                            : <span className="text-[#5a606c]">-</span>}
                         </td>
                         <td className="py-1 pr-3 text-[#cbd5e1]">
                           {t.dNumbers.length > 0

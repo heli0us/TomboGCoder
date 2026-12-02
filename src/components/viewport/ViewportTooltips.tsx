@@ -12,6 +12,12 @@ import {
   type SnapPoint,
   snapKindLabel,
 } from "../../utils/toolpathGeometry";
+import {
+  AXIS_COLORS,
+  HOVER_COLORS,
+  MEASURE_COLORS,
+  getMotionColorHex,
+} from "../../utils/viewportColors";
 
 export interface HoverInfo {
   segment: PathSegment;
@@ -309,33 +315,39 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
         const angleDeg = lastPt ? (Math.atan2(dy, dx) * 180) / Math.PI : 0;
         const runningTotal = (measurementStats?.totalLength ?? 0) + dist3d;
         const isArcCenter = snapHover.snap.kind === "center";
+        const snapColor = MEASURE_COLORS.snap[snapHover.snap.kind];
         const boxW = lastPt ? 280 : isArcCenter ? 255 : 225;
         const boxH = lastPt ? 76 : 28;
         return (
           <div
-            className={`pointer-events-none absolute z-30 bg-[#1c1d21]/95 border rounded-md px-2.5 py-1 text-[10.5px] font-mono shadow-xl backdrop-blur-md space-y-0.5 ${
-              isArcCenter ? "border-[#4ade80]" : "border-[#facc15]"
-            }`}
+            className="pointer-events-none absolute z-30 bg-[#1c1d21]/95 border rounded-md px-2.5 py-1 text-[10.5px] font-mono shadow-xl backdrop-blur-md space-y-0.5"
             style={{
+              borderColor: snapColor.hex,
               left: Math.min(snapHover.x + 14, Math.max(12, containerWidth - boxW - 12)),
               top: Math.max(12, Math.min(snapHover.y - boxH - 8, containerHeight - boxH - 12)),
             }}
           >
-            <div className={isArcCenter ? "text-[#86efac]" : "text-[#fef08a]"}>
-              [{formatSnapBadgeLabel(snapHover.snap)}] X{p2.x.toFixed(3)} Y{p2.y.toFixed(3)} Z
-              {p2.z.toFixed(3)}
+            <div className="flex items-center gap-1.5" style={{ color: snapColor.textHex }}>
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: snapColor.hex }}
+              />
+              <span>
+                [{formatSnapBadgeLabel(snapHover.snap)}] X{p2.x.toFixed(3)} Y{p2.y.toFixed(3)} Z
+                {p2.z.toFixed(3)}
+              </span>
             </div>
             {lastPt && (
               <>
                 <div className="text-[#e2e8f0] border-t border-[#32363f] pt-0.5 flex items-center gap-2">
                   <span>
-                    <span className="text-[#f87171]">ΔX</span> {dx.toFixed(3)}
+                    <span style={{ color: AXIS_COLORS.x }}>ΔX</span> {dx.toFixed(3)}
                   </span>
                   <span>
-                    <span className="text-[#4ade80]">ΔY</span> {dy.toFixed(3)}
+                    <span style={{ color: AXIS_COLORS.y }}>ΔY</span> {dy.toFixed(3)}
                   </span>
                   <span>
-                    <span className="text-[#60a5fa]">ΔZ</span> {dz.toFixed(3)}
+                    <span style={{ color: AXIS_COLORS.z }}>ΔZ</span> {dz.toFixed(3)}
                   </span>
                 </div>
                 <div className="text-[#cbd5e1] text-[10px]">
@@ -360,10 +372,13 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
       })()}
 
       {/* マウスホバー・ナビゲーション ツールチップ（画面端クランプ付き） */}
-      {!measureMode && hoverInfo && (
+      {!measureMode && hoverInfo && (() => {
+        const motionHex = getMotionColorHex(hoverInfo.segment.motionType);
+        return (
         <div
-          className="pointer-events-none absolute z-30 w-80 bg-[#1c1d21]/95 border border-[#38bdf8]/75 rounded-md shadow-2xl p-2.5 text-[11px] font-mono text-[#e2e8f0] backdrop-blur-md"
+          className="pointer-events-none absolute z-30 w-80 bg-[#1c1d21]/95 border rounded-md shadow-2xl p-2.5 text-[11px] font-mono text-[#e2e8f0] backdrop-blur-md"
           style={{
+            borderColor: `${motionHex}aa`,
             left: Math.min(hoverInfo.x + 16, Math.max(12, containerWidth - 332)),
             top: Math.min(
               Math.max(48, hoverInfo.y - 16),
@@ -372,8 +387,14 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
           }}
         >
           <div className="flex items-center justify-between border-b border-[#32363f] pb-1 mb-1.5">
-            <span className="text-[#38bdf8] font-bold">
-              行 {hoverInfo.segment.lineNumber} — {motionTypeLabel(hoverInfo.segment.motionType)}
+            <span className="font-bold flex items-center gap-1.5" style={{ color: motionHex }}>
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: motionHex }}
+              />
+              <span>
+                行 {hoverInfo.segment.lineNumber} — {motionTypeLabel(hoverInfo.segment.motionType)}
+              </span>
             </span>
             <span className="text-[#fbbf24]">
               T{String(hoverInfo.segment.toolNumber).padStart(2, "0")}
@@ -401,6 +422,18 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
             <span className="text-[#94a3b8]">距離 / 時間:</span>
             <span>
               {hoverInfo.segment.lengthMm.toFixed(2)}mm / {hoverInfo.segment.durationSec.toFixed(2)}s
+            </span>
+            <span className="text-[#94a3b8]">長補正 / H:</span>
+            <span
+              className={
+                hoverInfo.segment.modalState.lengthComp === "G49"
+                  ? "text-[#94a3b8]"
+                  : "text-[#6ee7b7]"
+              }
+            >
+              {hoverInfo.segment.modalState.lengthComp === "G49"
+                ? "G49 (無効)"
+                : `${hoverInfo.segment.modalState.lengthComp} (H${String(hoverInfo.segment.hNumber).padStart(2, "0")})`}
             </span>
             <span className="text-[#94a3b8]">径補正 / D:</span>
             <span>
@@ -444,11 +477,17 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                             : ""
                         }`}
                       >
-                        <span className="text-[#7dd3fc] flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-[#38bdf8] shrink-0" />
+                        <span
+                          className="flex items-center gap-1.5"
+                          style={{ color: HOVER_COLORS.arcOuterText }}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: HOVER_COLORS.arcOuter }}
+                          />
                           工具込 外径
                         </span>
-                        <span className="text-[#38bdf8] font-semibold">
+                        <span className="font-semibold" style={{ color: HOVER_COLORS.arcOuter }}>
                           Ø{outerD.toFixed(3)}{" "}
                           <span className="text-[#94a3b8] font-normal">(R{outerR.toFixed(3)})</span>
                         </span>
@@ -456,15 +495,21 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                       <div
                         className={`flex items-center justify-between px-1.5 py-0.5 rounded ${
                           hitRole === "inner"
-                            ? "bg-[#c084fc]/20 ring-1 ring-[#c084fc]/60"
+                            ? "bg-[#f472b6]/20 ring-1 ring-[#f472b6]/60"
                             : ""
                         }`}
                       >
-                        <span className="text-[#d8b4fe] flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-[#c084fc] shrink-0" />
+                        <span
+                          className="flex items-center gap-1.5"
+                          style={{ color: HOVER_COLORS.arcInnerText }}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: HOVER_COLORS.arcInner }}
+                          />
                           工具込 内径
                         </span>
-                        <span className="text-[#c084fc] font-semibold">
+                        <span className="font-semibold" style={{ color: HOVER_COLORS.arcInner }}>
                           {innerD > 1e-4 ? (
                             <>
                               Ø{innerD.toFixed(3)}{" "}
@@ -485,13 +530,13 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
             {hoverInfo.segment.arcCenter && (
               <>
                 <span className="text-[#94a3b8]">円中心 (XYZ):</span>
-                <span className="text-[#facc15]">
+                <span style={{ color: HOVER_COLORS.arcCenter }}>
                   {hoverInfo.segment.arcCenter.x.toFixed(3)},{" "}
                   {hoverInfo.segment.arcCenter.y.toFixed(3)},{" "}
                   {hoverInfo.segment.arcCenter.z.toFixed(3)}
                 </span>
                 <span className="text-[#94a3b8]">中心増分 (IJK):</span>
-                <span className="text-[#fde047]">
+                <span style={{ color: HOVER_COLORS.arcGuide }}>
                   I{(hoverInfo.segment.arcCenter.x - hoverInfo.segment.start.x).toFixed(3)} J
                   {(hoverInfo.segment.arcCenter.y - hoverInfo.segment.start.y).toFixed(3)}
                 </span>
@@ -499,7 +544,8 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
     </>
   );
 };

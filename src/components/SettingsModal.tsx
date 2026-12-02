@@ -417,6 +417,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onUpdatePreferences({
         editorWordWrap: DEFAULT_APP_PREFERENCES.editorWordWrap,
         editorFollowTrace: DEFAULT_APP_PREFERENCES.editorFollowTrace,
+        editorLinkSeekBar: DEFAULT_APP_PREFERENCES.editorLinkSeekBar,
         defaultEncoding: DEFAULT_APP_PREFERENCES.defaultEncoding,
         defaultWatchExternal: DEFAULT_APP_PREFERENCES.defaultWatchExternal,
       });
@@ -1048,8 +1049,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
 
-                {matches("折り返し word wrap スクロール 追従 自動 トレース") && (
+                {matches("折り返し word wrap スクロール 追従 自動 トレース リンク シークバー 連動") && (
                   <div className="space-y-2">
+                    <SettingRow
+                      title="エディタと 3D シークバーを連動リンク"
+                      description="ON: エディタの行クリックで3Dシークバーが連動移動し、トレースも追従します。OFF: 編集中にシーク位置や3D表示を固定できます（エディタ上部でも切替可）"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.editorLinkSeekBar}
+                        onChange={(v) => onUpdatePreferences({ editorLinkSeekBar: v })}
+                      />
+                    </SettingRow>
+
                     <SettingRow
                       title="長い行を折り返して表示 (Word Wrap)"
                       description="コメントや長いマクロ式を横スクロールせずにウィンドウ幅で折り返します"
@@ -1062,11 +1073,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     <SettingRow
                       title="トレース再生時に現在行へ自動追従"
-                      description="再生やシークに合わせてエディタのスクロール位置を現在実行中のブロックへ自動追従します"
+                      description="再生やシークに合わせてエディタのスクロール位置を現在実行中のブロックへ自動追従します（シークバー連動 ON 時に有効）"
                     >
                       <ToggleSwitch
                         checked={preferences.editorFollowTrace}
                         onChange={(v) => onUpdatePreferences({ editorFollowTrace: v })}
+                        disabled={!preferences.editorLinkSeekBar}
                       />
                     </SettingRow>
                   </div>

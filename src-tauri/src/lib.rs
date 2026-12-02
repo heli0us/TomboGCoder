@@ -280,6 +280,45 @@ fn write_text_file(
     Ok(())
 }
 
+/// 指定ファイルを OS のファイルマネージャ（Finder / エクスプローラー等）で選択表示する
+#[tauri::command]
+fn reveal_in_file_manager(path: String) -> Result<(), String> {
+    let target = PathBuf::from(&path);
+    if !target.exists() {
+        return Err(format!("ファイルが見つかりません: {}", path));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Finder の起動に失敗しました: {}", e))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let arg = format!("/select,{}", target.to_string_lossy());
+        std::process::Command::new("explorer")
+            .arg(arg)
+            .spawn()
+            .map_err(|e| format!("エクスプローラーの起動に失敗しました: {}", e))?;
+        Ok(())
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let dir = target.parent().unwrap_or(&target);
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("フォルダを開けませんでした: {}", e))?;
+        Ok(())
+    }
+}
+
 /// 外部エディタによるファイル変更監視を開始する
 #[tauri::command]
 fn start_watch_file(
@@ -569,6 +608,7 @@ pub fn run() {
             parse_nc_program,
             read_text_file,
             write_text_file,
+            reveal_in_file_manager,
             start_watch_file,
             stop_watch_file,
             get_sample_nc,
@@ -1090,5 +1130,50 @@ M30
         assert_eq!(res.program_metas[1].program_number, "O456");
         assert_eq!(res.program_metas[1].comment, "SECOND PART SIDE B");
         assert_eq!(res.program_metas[1].start_line, 6);
+    }
+
+    #[test]
+    fn test_h_comp_detection_summary_and_safety_diagnostics() {
+        let nc = r#"%
+O0500 (H COMP CHECK)
+G90 G40 G49 G80 G17 G21
+T01 M06
+G54 G00 X0. Y0.
+G43 Z20. H11 S6000 M03
+G01 Z-2. F300.
+G01 X30. F600.
+G00 Z50.
+T02 M06
+G54 G00 X10. Y10.
+G01 Z-2. F300.
+G00 G49 Z50.
+T03 M06
+G54 G00 X20. Y20.
+G01 Z-2. F300.
+M30
+%"#;
+        let cfg = MachineConfig::default();
+        let res = simulator::simulate_nc(nc, &cfg, None);
+
+        assert_eq!(res.detected_h_numbers, vec![11]);
+        let t1 = res.cycle_time.tools.iter().find(|t| t.tool_number == 1).unwrap();
+        assert_eq!(t1.h_numbers, vec![11]);
+
+        // T02 は M06 後に H 更新せず前工具の G43 H11 を引きずって切削しているため警告
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.code == "H_COMP_STALE_AFTER_TOOL_CHANGE"),
+            "工具交換後のH未更新警告が出ていません: {:?}",
+            res.diagnostics
+        );
+        // T03 は G49 解除後に G43 Hxx なしで切削しているため警告
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.code == "H_COMP_NOT_ACTIVE_ON_CUT"),
+            "G49のまま切削時のH未適用警告が出ていません: {:?}",
+            res.diagnostics
+        );
     }
 }

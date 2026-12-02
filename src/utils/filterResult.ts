@@ -6,6 +6,36 @@ import type {
   ToolSummary,
 } from "../types/nc";
 
+export interface ProgramToolUsage {
+  toolNumber: number;
+  toolDiameter: number;
+  commentHint: string;
+  hNumbers: number[];
+  dNumbers: number[];
+  timeSec: number;
+  cutTimeSec: number;
+  rapidTimeSec: number;
+  cutDistanceMm: number;
+  rapidDistanceMm: number;
+  minZ: number;
+  segmentCount: number;
+  /** この O番号の総時間に対する割合 (0..100) */
+  sharePct: number;
+}
+
+/** シークバー同様の「実行順・連続工具区間」スパン */
+export interface ProgramToolSpan {
+  toolNumber: number;
+  toolDiameter: number;
+  commentHint: string;
+  hNumbers: number[];
+  timeSec: number;
+  cutDistanceMm: number;
+  segmentCount: number;
+  /** この O番号の総時間（または総ブロック数）に対する割合 (0..100) */
+  sharePct: number;
+}
+
 export interface ProgramStat {
   programNumber: string;
   comment: string;
@@ -19,13 +49,17 @@ export interface ProgramStat {
   rapidDistanceMm: number;
   toolChanges: number;
   toolNumbers: number[];
+  /** O番号内で使用された各工具の内訳（初出順） */
+  toolUsages: ProgramToolUsage[];
+  /** シークバー風の実行順工具タイムライン帯 */
+  toolTimeline: ProgramToolSpan[];
   minZ: number;
   maxZ: number;
   boundingBox: BoundingBox;
   firstLine: number;
 }
 
-/** 各 O番号ごとのコメント・先頭行・加工時間・使用工具・加工範囲を集計 */
+/** 各 O番号ごとのコメント・先頭行・加工時間・使用工具内訳・タイムライン帯・加工範囲を集計 */
 export function computeProgramStats(result: ParseResult | null): Map<string, ProgramStat> {
   const map = new Map<string, ProgramStat>();
   if (!result) return map;
@@ -37,6 +71,16 @@ export function computeProgramStats(result: ParseResult | null): Map<string, Pro
       startLine: meta.startLine,
     });
   }
+
+  const globalToolComment = new Map<number, string>();
+  const globalToolDia = new Map<number, number>();
+  for (const t of result.cycleTime.tools) {
+    if (t.commentHint) globalToolComment.set(t.toolNumber, t.commentHint);
+    if (t.toolDiameter > 0) globalToolDia.set(t.toolNumber, t.toolDiameter);
+  }
+
+  // O番号ごとの工具別集計マップ（初出順を保持）
+  const progToolMaps = new Map<string, Map<number, ProgramToolUsage>>();
 
   const ensureEntry = (prog: string, fallbackLine: number): ProgramStat => {
     let entry = map.get(prog);
@@ -55,6 +99,8 @@ export function computeProgramStats(result: ParseResult | null): Map<string, Pro
         rapidDistanceMm: 0,
         toolChanges: 0,
         toolNumbers: [],
+        toolUsages: [],
+        toolTimeline: [],
         minZ: Infinity,
         maxZ: -Infinity,
         boundingBox: {
@@ -65,6 +111,7 @@ export function computeProgramStats(result: ParseResult | null): Map<string, Pro
         firstLine: meta?.startLine ?? fallbackLine,
       };
       map.set(prog, entry);
+      progToolMaps.set(prog, new Map());
     }
     return entry;
   };
@@ -86,6 +133,13 @@ export function computeProgramStats(result: ParseResult | null): Map<string, Pro
     if (seg.toolNumber > 0 && !entry.toolNumbers.includes(seg.toolNumber)) {
       entry.toolNumbers.push(seg.toolNumber);
     }
+
+    const isRapid = seg.motionType === "rapid" || seg.motionType === "canned_rapid";
+    const isCut =
+      seg.motionType === "linear" ||
+      seg.motionType === "arc_cw" ||
+      seg.motionType === "arc_ccw" ||
+      seg.motionType === "canned_feed";
 
     switch (seg.motionType) {
       case "rapid":
@@ -109,6 +163,73 @@ export function computeProgramStats(result: ParseResult | null): Map<string, Pro
         break;
     }
 
+    // O番号内の工具別内訳＆シークバー風連続タイムライン帯を集計
+    const tNum = seg.toolNumber;
+    const tDia = seg.modalState.toolDiameter || globalToolDia.get(tNum) || 0;
+    const tName = seg.modalState.toolName || globalToolComment.get(tNum) || "";
+
+    const tMap = progToolMaps.get(seg.programNumber)!;
+    let usage = tMap.get(tNum);
+    if (!usage) {
+      usage = {
+        toolNumber: tNum,
+        toolDiameter: tDia,
+        commentHint: tName,
+        hNumbers: [],
+        dNumbers: [],
+        timeSec: 0,
+        cutTimeSec: 0,
+        rapidTimeSec: 0,
+        cutDistanceMm: 0,
+        rapidDistanceMm: 0,
+        minZ: Infinity,
+        segmentCount: 0,
+        sharePct: 0,
+      };
+      tMap.set(tNum, usage);
+    }
+    usage.segmentCount += 1;
+    usage.timeSec += seg.durationSec;
+    if (isCut) {
+      usage.cutTimeSec += seg.durationSec;
+      usage.cutDistanceMm += seg.lengthMm;
+    } else if (isRapid) {
+      usage.rapidTimeSec += seg.durationSec;
+      usage.rapidDistanceMm += seg.lengthMm;
+    }
+    if (tDia > 0 && usage.toolDiameter === 0) usage.toolDiameter = tDia;
+    if (tName && !usage.commentHint) usage.commentHint = tName;
+    if (seg.hNumber > 0 && !usage.hNumbers.includes(seg.hNumber)) {
+      usage.hNumbers.push(seg.hNumber);
+    }
+    if (seg.dNumber > 0 && !usage.dNumbers.includes(seg.dNumber)) {
+      usage.dNumbers.push(seg.dNumber);
+    }
+
+    // 実行順の連続スパンへ追加（直前スパンと同じ工具なら結合）
+    const lastSpan = entry.toolTimeline[entry.toolTimeline.length - 1];
+    if (lastSpan && lastSpan.toolNumber === tNum) {
+      lastSpan.timeSec += seg.durationSec;
+      lastSpan.segmentCount += 1;
+      if (isCut) lastSpan.cutDistanceMm += seg.lengthMm;
+      if (tDia > 0 && lastSpan.toolDiameter === 0) lastSpan.toolDiameter = tDia;
+      if (tName && !lastSpan.commentHint) lastSpan.commentHint = tName;
+      if (seg.hNumber > 0 && !lastSpan.hNumbers.includes(seg.hNumber)) {
+        lastSpan.hNumbers.push(seg.hNumber);
+      }
+    } else {
+      entry.toolTimeline.push({
+        toolNumber: tNum,
+        toolDiameter: tDia,
+        commentHint: tName,
+        hNumbers: seg.hNumber > 0 ? [seg.hNumber] : [],
+        timeSec: seg.durationSec,
+        cutDistanceMm: isCut ? seg.lengthMm : 0,
+        segmentCount: 1,
+        sharePct: 0,
+      });
+    }
+
     for (const p of seg.points) {
       if (p.x < entry.boundingBox.min.x) entry.boundingBox.min.x = p.x;
       if (p.y < entry.boundingBox.min.y) entry.boundingBox.min.y = p.y;
@@ -119,10 +240,11 @@ export function computeProgramStats(result: ParseResult | null): Map<string, Pro
       entry.boundingBox.valid = true;
       if (p.z < entry.minZ) entry.minZ = p.z;
       if (p.z > entry.maxZ) entry.maxZ = p.z;
+      if (p.z < usage.minZ) usage.minZ = p.z;
     }
   }
 
-  for (const entry of map.values()) {
+  for (const [prog, entry] of map.entries()) {
     entry.toolNumbers.sort((a, b) => a - b);
     if (!Number.isFinite(entry.minZ)) entry.minZ = 0;
     if (!Number.isFinite(entry.maxZ)) entry.maxZ = 0;
@@ -130,6 +252,49 @@ export function computeProgramStats(result: ParseResult | null): Map<string, Pro
       entry.boundingBox.min = { x: 0, y: 0, z: 0 };
       entry.boundingBox.max = { x: 0, y: 0, z: 0 };
     }
+
+    const totalT = entry.timeSec;
+    const totalCount = Math.max(1, entry.count);
+    const tMap = progToolMaps.get(prog);
+    if (tMap) {
+      const list = Array.from(tMap.values());
+      // T00 以外の実工具が存在する場合は T00（冒頭の安全ブロック等）を除外して視認性を高める
+      const hasRealTools = list.some((u) => u.toolNumber > 0);
+      const filtered = hasRealTools ? list.filter((u) => u.toolNumber > 0) : list;
+      const denomTime = filtered.reduce((acc, u) => acc + u.timeSec, 0);
+      const denomCount = Math.max(
+        1,
+        filtered.reduce((acc, u) => acc + u.segmentCount, 0),
+      );
+      entry.toolUsages = filtered.map((u) => {
+        u.hNumbers.sort((a, b) => a - b);
+        u.dNumbers.sort((a, b) => a - b);
+        if (!Number.isFinite(u.minZ)) u.minZ = 0;
+        u.sharePct =
+          denomTime > 1e-6 ? (u.timeSec / denomTime) * 100 : (u.segmentCount / denomCount) * 100;
+        return u;
+      });
+    }
+
+    const hasRealSpan = entry.toolTimeline.some((s) => s.toolNumber > 0);
+    const spans = hasRealSpan
+      ? entry.toolTimeline.filter((s) => s.toolNumber > 0)
+      : entry.toolTimeline;
+    const spanDenomTime = spans.reduce((acc, s) => acc + s.timeSec, 0);
+    const spanDenomCount = Math.max(
+      1,
+      spans.reduce((acc, s) => acc + s.segmentCount, 0),
+    );
+    entry.toolTimeline = spans.map((s) => {
+      s.hNumbers.sort((a, b) => a - b);
+      s.sharePct =
+        spanDenomTime > 1e-6
+          ? (s.timeSec / spanDenomTime) * 100
+          : totalT > 1e-6
+            ? (s.timeSec / totalT) * 100
+            : (s.segmentCount / Math.max(spanDenomCount, totalCount)) * 100;
+      return s;
+    });
   }
 
   return map;
@@ -174,6 +339,7 @@ export function buildFilteredParseResult(
   }
 
   const detectedToolsSet = new Set<number>();
+  const detectedHSet = new Set<number>();
   const detectedDSet = new Set<number>();
   const includedLines = new Set<number>();
 
@@ -194,6 +360,7 @@ export function buildFilteredParseResult(
 
     includedLines.add(seg.lineNumber);
     if (seg.toolNumber > 0) detectedToolsSet.add(seg.toolNumber);
+    if (seg.hNumber > 0) detectedHSet.add(seg.hNumber);
     if (seg.dNumber > 0) detectedDSet.add(seg.dNumber);
 
     for (const p of seg.points) {
@@ -211,6 +378,7 @@ export function buildFilteredParseResult(
     if (!tEntry) {
       tEntry = {
         toolNumber: tNum,
+        hNumbers: [],
         dNumbers: [],
         toolDiameter: seg.modalState.toolDiameter,
         rapidDistanceMm: 0,
@@ -229,6 +397,9 @@ export function buildFilteredParseResult(
     }
 
     tEntry.segmentCount += 1;
+    if (seg.hNumber > 0 && !tEntry.hNumbers.includes(seg.hNumber)) {
+      tEntry.hNumbers.push(seg.hNumber);
+    }
     if (seg.dNumber > 0 && !tEntry.dNumbers.includes(seg.dNumber)) {
       tEntry.dNumbers.push(seg.dNumber);
     }
@@ -286,6 +457,8 @@ export function buildFilteredParseResult(
     .sort((a, b) => a.toolNumber - b.toolNumber)
     .map((t) => ({
       ...t,
+      hNumbers: [...t.hNumbers].sort((a, b) => a - b),
+      dNumbers: [...t.dNumbers].sort((a, b) => a - b),
       minZ: Number.isFinite(t.minZ) ? t.minZ : 0,
       maxZ: Number.isFinite(t.maxZ) ? t.maxZ : 0,
     }));
@@ -316,6 +489,7 @@ export function buildFilteredParseResult(
     boundingBox,
     cycleTime,
     detectedTools: Array.from(detectedToolsSet).sort((a, b) => a - b),
+    detectedHNumbers: Array.from(detectedHSet).sort((a, b) => a - b),
     detectedDNumbers: Array.from(detectedDSet).sort((a, b) => a - b),
     detectedPrograms: full.detectedPrograms.filter((p) => !hiddenSet.has(p)),
     programMetas: (full.programMetas ?? []).filter((m) => !hiddenSet.has(m.programNumber)),
