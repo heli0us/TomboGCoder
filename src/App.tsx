@@ -21,6 +21,7 @@ import {
 import { DocumentTabBar } from "./components/DocumentTabBar";
 import { ToolpathViewport } from "./components/ToolpathViewport";
 import { computeLineDiff } from "./utils/lineDiff";
+import { SECRET_TOMBO_NC_PROGRAM } from "./utils/tomboEasterEgg";
 import { Sidebar, type SidebarTab } from "./components/Sidebar";
 import { BottomPanel, type BottomTab } from "./components/BottomPanel";
 import { TopBar, type RecentFileEntry } from "./components/TopBar";
@@ -167,6 +168,8 @@ export function App() {
   const [helpModal, setHelpModal] = useState<null | "shortcuts" | "about">(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [csawModalOpen, setCsawModalOpen] = useState<boolean>(false);
+  const [tomboMode, setTomboMode] = useState<boolean>(false);
+  const logoClickRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
   const [appPreferences, setAppPreferences] = useState<AppPreferences>(() =>
     loadSavedAppPreferences(),
   );
@@ -936,6 +939,89 @@ export function App() {
     },
     [pushRecentFile, showToast],
   );
+
+  const handleOpenSecretTomboNc = useCallback(() => {
+    setHelpModal(null);
+    const curId = activeTabIdRef.current;
+    if (curId) {
+      const vs = ncEditorRef.current?.getViewState();
+      if (vs) tabViewStatesRef.current[curId] = vs;
+    }
+    const existing = tabsRef.current.find((t) => t.fileName === "TOMBO_SECRET_O7777.nc");
+    if (existing) {
+      setActiveTabId(existing.id);
+      setActiveSegmentIndex(1);
+      setTomboMode(true);
+      showToast("秘密のトンボ NC タブへ切り替えました（Space で再生すると羽ばたきます！）");
+      return;
+    }
+    const newId = `tab-${tabSeqRef.current++}`;
+    const newTab: NcDocumentTab = {
+      id: newId,
+      filePath: null,
+      fileName: "TOMBO_SECRET_O7777.nc",
+      encoding: appPreferences.defaultEncoding,
+      savedEncoding: appPreferences.defaultEncoding,
+      source: SECRET_TOMBO_NC_PROGRAM,
+      savedSource: SECRET_TOMBO_NC_PROGRAM,
+      isDirty: false,
+      parseResult: null,
+      parsedSource: null,
+      parsedMachineConfig: null,
+      activeSegmentIndex: 1,
+      breakpoints: [],
+      hiddenPrograms: [],
+      hiddenTools: [],
+      hiddenHNumbers: [],
+      hiddenDNumbers: [],
+      openSeq: 1,
+    };
+    delete tabViewStatesRef.current[newId];
+    setIsPlaying(false);
+    setBreakReason(null);
+    setTomboMode(true);
+    setEditorSelection({ from: 0, to: 0, lineNumber: 1, endLineNumber: 1, selectedChars: 0 });
+    setTabs((prev) => [...prev, newTab]);
+    setActiveTabId(newId);
+    pendingAutoFitRef.current = true;
+    showToast("秘密のトンボ NC (O7777) を開きました！Space キーで羽ばたき再生できます");
+  }, [appPreferences.defaultEncoding, setActiveSegmentIndex, showToast]);
+
+  const handleSecretLogoClick = useCallback(() => {
+    const now = Date.now();
+    const state = logoClickRef.current;
+    if (now - state.lastTs > 1600) {
+      state.count = 1;
+    } else {
+      state.count += 1;
+    }
+    state.lastTs = now;
+
+    if (state.count < 7) return;
+    state.count = 0;
+    setHelpModal(null);
+
+    setTomboMode((prev) => {
+      const next = !prev;
+      if (next) {
+        // 全景表示 (step=0) で工具が非表示のときは、即オニヤンマが見えるよう step=1 へ進める
+        if (hasDocumentRef.current && (tabsRef.current.find((t) => t.id === activeTabIdRef.current)?.activeSegmentIndex ?? 0) === 0) {
+          setActiveSegmentIndex(1);
+        }
+        showToast("トンボ降臨モード ON！3D工具がオニヤンマに変身しました", {
+          variant: "success",
+          durationMs: 7000,
+          action: {
+            label: "秘密のトンボNCを開く",
+            onClick: handleOpenSecretTomboNc,
+          },
+        });
+      } else {
+        showToast("トンボ降臨モード OFF — 通常のエンドミルへ戻しました");
+      }
+      return next;
+    });
+  }, [handleOpenSecretTomboNc, setActiveSegmentIndex, showToast]);
 
   const handleNewFile = useCallback(() => {
     const curId = activeTabIdRef.current;
@@ -2590,6 +2676,12 @@ export function App() {
           }
         }}
         onOpenHelpModal={(mode) => setHelpModal(mode)}
+        tomboMode={tomboMode}
+        onDisableTomboMode={() => {
+          setTomboMode(false);
+          showToast("トンボ降臨モード OFF — 通常のエンドミルへ戻しました");
+        }}
+        onOpenSecretTomboNc={handleOpenSecretTomboNc}
       />
 
       {parseError && (
@@ -2934,6 +3026,7 @@ export function App() {
                 onToggleMaximizeViewport={handleToggleMaximizeViewport}
                 cameraCommand={cameraCommand}
                 toggleMeasureSeq={toggleMeasureSeq}
+                tomboMode={tomboMode}
               />
             </div>
           </div>
@@ -3032,6 +3125,7 @@ export function App() {
           mode={helpModal}
           isMac={isMac}
           functionKeys={appPreferences.functionKeys}
+          onSecretLogoClick={handleSecretLogoClick}
           onClose={() => setHelpModal(null)}
         />
       )}

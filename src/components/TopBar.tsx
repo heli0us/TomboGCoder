@@ -8,7 +8,6 @@ import {
   Code2,
   Copy,
   Cpu,
-  FileCode2,
   Minus,
   PanelBottom,
   PanelLeft,
@@ -99,6 +98,10 @@ interface TopBarProps {
   onCheckForUpdates: () => void;
   onOpenUpdateModal: () => void;
   onOpenHelpModal: (mode: "shortcuts" | "about") => void;
+  // イースターエッグ（トンボ降臨モード）
+  tomboMode?: boolean;
+  onDisableTomboMode?: () => void;
+  onOpenSecretTomboNc?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -164,6 +167,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCheckForUpdates,
   onOpenUpdateModal,
   onOpenHelpModal,
+  tomboMode = false,
+  onDisableTomboMode,
+  onOpenSecretTomboNc,
 }) => {
   const [openMenu, setOpenMenu] = useState<TopMenuKey | null>(null);
   const [recentSubOpen, setRecentSubOpen] = useState(false);
@@ -322,19 +328,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         isMac ? "pl-[76px] pr-2.5" : "pl-2.5 pr-0"
       }`}
     >
-      {/* 左：アプリロゴ ＋ プロ向けメニューバー */}
+      {/* 左：プロ向けメニューバー */}
       <div className="flex items-center gap-1 min-w-0 shrink-0">
-        {!isMac && (
-          <div
-            data-tauri-drag-region
-            onDoubleClick={handleToggleMaximizeWindow}
-            className="flex items-center gap-1.5 pr-2 text-[#f1f5f9] font-semibold tracking-tight"
-            title="TomboGCoder"
-          >
-            <FileCode2 className="w-4 h-4 text-[#38bdf8] pointer-events-none" />
-          </div>
-        )}
-
         <nav ref={menuBarRef} className="flex items-center gap-0.5 relative">
           {menuTabs.map(([key, label]) => {
             const active = openMenu === key;
@@ -765,6 +760,26 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* 右：アップデート通知・外部監視・マシン切替トグル・レイアウト3連・Windowsウィンドウ操作 */}
       <div className="flex items-center h-full shrink-0 text-[11px]">
         <div className="flex items-center gap-1.5 pr-2">
+          {tomboMode && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onOpenSecretTomboNc}
+                className="px-2 py-0.5 rounded border border-[#34d399]/60 bg-[#064e3b]/75 hover:bg-[#047857] text-[#a7f3d0] hover:text-white font-medium transition-colors"
+                title="秘密のトンボシルエット NC (O7777) を新規タブで開く"
+              >
+                トンボNC
+              </button>
+              <button
+                type="button"
+                onClick={onDisableTomboMode}
+                className="px-1.5 py-0.5 rounded border border-[#facc15]/55 bg-[#422006]/75 hover:bg-[#713f12] text-[#fde047] font-mono text-[10px] transition-colors"
+                title="クリックで通常エンドミルへ戻す"
+              >
+                蜻蛉ON ×
+              </button>
+            </div>
+          )}
           {availableUpdateVersion && (
             <button
               onClick={onOpenUpdateModal}

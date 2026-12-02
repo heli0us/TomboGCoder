@@ -1,6 +1,7 @@
 import React from "react";
 import { AlertTriangle, Cpu, FileCode2, Keyboard, Mouse, Scale, X } from "lucide-react";
 import pkg from "../../package.json";
+import appIconUrl from "../assets/app-icon.png";
 import {
   DEFAULT_FUNCTION_KEY_MAP,
   FUNCTION_KEYS,
@@ -12,6 +13,7 @@ interface HelpModalProps {
   mode: "shortcuts" | "about";
   isMac: boolean;
   functionKeys?: FunctionKeyMap;
+  onSecretLogoClick?: () => void;
   onClose: () => void;
 }
 
@@ -19,6 +21,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
   mode,
   isMac,
   functionKeys = DEFAULT_FUNCTION_KEY_MAP,
+  onSecretLogoClick,
   onClose,
 }) => {
   const mod = isMac ? "⌘" : "Ctrl+";
@@ -177,9 +180,19 @@ export const HelpModal: React.FC<HelpModalProps> = ({
         ) : (
           <div className="p-5 space-y-3.5 text-[#cbd5e1] max-h-[72vh] overflow-y-auto">
             <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-lg bg-[#094771]/60 border border-[#38bdf8]/40 flex items-center justify-center shrink-0">
-                <FileCode2 className="w-6 h-6 text-[#38bdf8]" />
-              </div>
+              <button
+                type="button"
+                onClick={onSecretLogoClick}
+                className="w-12 h-12 rounded-xl overflow-hidden ring-1 ring-[#38bdf8]/40 shadow-[0_4px_16px_rgba(56,189,248,0.18)] hover:brightness-110 transition-all shrink-0 cursor-pointer"
+                title="TomboGCoder"
+              >
+                <img
+                  src={appIconUrl}
+                  alt="TomboGCoder"
+                  className="w-full h-full object-cover pointer-events-none select-none"
+                  draggable={false}
+                />
+              </button>
               <div>
                 <div className="text-base font-bold text-white tracking-tight">TomboGCoder</div>
                 <div className="text-[11.5px] text-[#94a3b8]">

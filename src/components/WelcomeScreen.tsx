@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { MachineProfile } from "../types/nc";
 import type { RecentFileEntry } from "./TopBar";
+import appIconUrl from "../assets/app-icon.png";
 
 interface WelcomeScreenProps {
   isMac: boolean;
@@ -67,9 +68,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         {/* ブランドヘッダー */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#272a33] pb-5">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#0ea5e9]/25 to-[#0369a1]/20 border border-[#38bdf8]/40 flex items-center justify-center shadow-[0_0_24px_rgba(56,189,248,0.14)]">
-              <FileCode2 className="w-6 h-6 text-[#38bdf8]" />
-            </div>
+            <img
+              src={appIconUrl}
+              alt="TomboGCoder"
+              className="w-12 h-12 rounded-xl shadow-[0_6px_24px_rgba(56,189,248,0.22)] ring-1 ring-[#38bdf8]/35 select-none"
+              draggable={false}
+            />
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-[#f8fafc] leading-none">
                 TomboGCoder

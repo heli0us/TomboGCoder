@@ -72,6 +72,7 @@ import {
   getToolOutlineColor,
   getToolOutlineOpacity,
 } from "../utils/viewportColors";
+import { animateTomboToolMesh, rebuildTomboToolMesh } from "../utils/tomboEasterEgg";
 import { TraceBar } from "./viewport/TraceBar";
 
 interface ToolpathViewportProps {
@@ -99,6 +100,8 @@ interface ToolpathViewportProps {
   onToggleMaximizeViewport: () => void;
   cameraCommand: { preset: CameraPreset | "fit" | "fitAll" | "resetAll"; seq: number } | null;
   toggleMeasureSeq?: number;
+  /** イースターエッグ：3D工具モデルがオニヤンマに変身するトンボ降臨モード */
+  tomboMode?: boolean;
 }
 
 interface PathBufferHandles {
@@ -167,6 +170,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   onToggleMaximizeViewport,
   cameraCommand,
   toggleMeasureSeq = 0,
+  tomboMode = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -302,6 +306,9 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   traceClipRef.current = displayOptions.traceClipFuture;
   const showToolModelRef = useRef(displayOptions.showToolModel);
   showToolModelRef.current = displayOptions.showToolModel;
+  const tomboModeRef = useRef(tomboMode);
+  tomboModeRef.current = tomboMode;
+  const tomboHeadingRef = useRef<number | null>(null);
   const showToolWidthRef = useRef(displayOptions.showToolWidthFill);
   showToolWidthRef.current = displayOptions.showToolWidthFill;
   const showCompPathRef = useRef(displayOptions.showCompensatedPath);
@@ -590,14 +597,39 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     }
 
     if (toolGroup) {
-      toolGroup.visible = showToolModelRef.current;
-      if (showToolModelRef.current) {
+      const showTool = showToolModelRef.current || tomboModeRef.current;
+      toolGroup.visible = showTool;
+      if (showTool) {
         const dia = seg.modalState.toolDiameter > 0 ? seg.modalState.toolDiameter : 6.0;
         const shape: ToolShape = seg.modalState.toolShape || "endmill";
-        const key = `${dia.toFixed(3)}:${shape}`;
+        const key = tomboModeRef.current
+          ? `tombo:${dia.toFixed(3)}`
+          : `${dia.toFixed(3)}:${shape}`;
         if (toolBuiltKeyRef.current !== key) {
-          rebuildToolMeshes(toolGroup, dia, shape);
+          if (tomboModeRef.current) {
+            rebuildTomboToolMesh(toolGroup, dia);
+          } else {
+            rebuildToolMeshes(toolGroup, dia, shape);
+          }
           toolBuiltKeyRef.current = key;
+        }
+        // トンボ降臨モード時は進行方向の水平角度を更新
+        if (tomboModeRef.current) {
+          if (partial.length >= 2) {
+            const pA = partial[partial.length - 2];
+            const pB = partial[partial.length - 1];
+            const dx = pB.x - pA.x;
+            const dy = pB.y - pA.y;
+            if (Math.hypot(dx, dy) > 1e-3) {
+              tomboHeadingRef.current = Math.atan2(dy, dx);
+            }
+          } else {
+            const dx = seg.end.x - seg.start.x;
+            const dy = seg.end.y - seg.start.y;
+            if (Math.hypot(dx, dy) > 1e-3) {
+              tomboHeadingRef.current = Math.atan2(dy, dx);
+            }
+          }
         }
         toolGroup.position.set(pos.x, pos.y, pos.z);
       }
@@ -1380,7 +1412,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
             applyVisualFrame(curStep, progress, nextTime);
 
-            if (seg.spindleSpeed > 0 && toolGroup.visible) {
+            if (seg.spindleSpeed > 0 && toolGroup.visible && !tomboModeRef.current) {
               const flute = toolGroup.getObjectByName("spindle_flute");
               if (flute) {
                 flute.rotation.z -= dt * Math.min(45, (seg.spindleSpeed / 60) * 0.25 + 6);
@@ -1398,6 +1430,11 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
             }
           }
         }
+      }
+
+      // トンボ降臨モード時は 60fps で羽ばたき＆ホバリングを更新
+      if (tomboModeRef.current && toolGroup.visible) {
+        animateTomboToolMesh(toolGroup, now, isPlayingRef.current, tomboHeadingRef.current);
       }
 
       // シークバーの 60fps/120fps スムーズ補間（ドラッグ追従・再生中補間・ジャンプ減速イージング）
@@ -1843,7 +1880,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         : (compensatedSegments[step - 1]?.cumulativeTimeSec ?? 0);
     applyVisualFrame(step, isPlaying ? 0.5 : 1.0, tSec);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayOptions.traceClipFuture, displayOptions.showToolModel]);
+  }, [displayOptions.traceClipFuture, displayOptions.showToolModel, tomboMode]);
 
   /** 円弧中心スナップ（ホバー中／確定後）に対応する円弧本体・十字クロス・半径ガイド破線を描画 */
   const addArcCenterOverlay = (
