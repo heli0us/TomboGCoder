@@ -7,32 +7,131 @@ import type {
 } from "../types/nc";
 
 export interface ProgramStat {
+  programNumber: string;
+  comment: string;
   count: number;
   timeSec: number;
+  cutTimeSec: number;
+  rapidTimeSec: number;
+  toolChangeTimeSec: number;
+  dwellTimeSec: number;
+  cutDistanceMm: number;
+  rapidDistanceMm: number;
+  toolChanges: number;
+  toolNumbers: number[];
+  minZ: number;
+  maxZ: number;
+  boundingBox: BoundingBox;
   firstLine: number;
 }
 
-/** 各 O番号ごとのセグメント数・単体加工時間・先頭行を集計 */
+/** 各 O番号ごとのコメント・先頭行・加工時間・使用工具・加工範囲を集計 */
 export function computeProgramStats(result: ParseResult | null): Map<string, ProgramStat> {
   const map = new Map<string, ProgramStat>();
   if (!result) return map;
 
+  const metaByProg = new Map<string, { comment: string; startLine: number }>();
+  for (const meta of result.programMetas ?? []) {
+    metaByProg.set(meta.programNumber, {
+      comment: meta.comment,
+      startLine: meta.startLine,
+    });
+  }
+
+  const ensureEntry = (prog: string, fallbackLine: number): ProgramStat => {
+    let entry = map.get(prog);
+    if (!entry) {
+      const meta = metaByProg.get(prog);
+      entry = {
+        programNumber: prog,
+        comment: meta?.comment ?? "",
+        count: 0,
+        timeSec: 0,
+        cutTimeSec: 0,
+        rapidTimeSec: 0,
+        toolChangeTimeSec: 0,
+        dwellTimeSec: 0,
+        cutDistanceMm: 0,
+        rapidDistanceMm: 0,
+        toolChanges: 0,
+        toolNumbers: [],
+        minZ: Infinity,
+        maxZ: -Infinity,
+        boundingBox: {
+          min: { x: Infinity, y: Infinity, z: Infinity },
+          max: { x: -Infinity, y: -Infinity, z: -Infinity },
+          valid: false,
+        },
+        firstLine: meta?.startLine ?? fallbackLine,
+      };
+      map.set(prog, entry);
+    }
+    return entry;
+  };
+
+  // detectedPrograms の順序を先に登録しておく（移動ブロックが0件のプログラムも含める）
+  for (const prog of result.detectedPrograms) {
+    ensureEntry(prog, 1);
+  }
+
   for (const seg of result.compensatedSegments) {
-    const prev = map.get(seg.programNumber);
-    if (!prev) {
-      map.set(seg.programNumber, {
-        count: 1,
-        timeSec: seg.durationSec,
-        firstLine: seg.lineNumber,
-      });
-    } else {
-      prev.count += 1;
-      prev.timeSec += seg.durationSec;
-      if (seg.lineNumber < prev.firstLine) {
-        prev.firstLine = seg.lineNumber;
-      }
+    const entry = ensureEntry(seg.programNumber, seg.lineNumber);
+    entry.count += 1;
+    entry.timeSec += seg.durationSec;
+
+    if (!metaByProg.has(seg.programNumber) && seg.lineNumber < entry.firstLine) {
+      entry.firstLine = seg.lineNumber;
+    }
+
+    if (seg.toolNumber > 0 && !entry.toolNumbers.includes(seg.toolNumber)) {
+      entry.toolNumbers.push(seg.toolNumber);
+    }
+
+    switch (seg.motionType) {
+      case "rapid":
+      case "canned_rapid":
+        entry.rapidTimeSec += seg.durationSec;
+        entry.rapidDistanceMm += seg.lengthMm;
+        break;
+      case "linear":
+      case "arc_cw":
+      case "arc_ccw":
+      case "canned_feed":
+        entry.cutTimeSec += seg.durationSec;
+        entry.cutDistanceMm += seg.lengthMm;
+        break;
+      case "dwell":
+        entry.dwellTimeSec += seg.durationSec;
+        break;
+      case "tool_change":
+        entry.toolChangeTimeSec += seg.durationSec;
+        entry.toolChanges += 1;
+        break;
+    }
+
+    for (const p of seg.points) {
+      if (p.x < entry.boundingBox.min.x) entry.boundingBox.min.x = p.x;
+      if (p.y < entry.boundingBox.min.y) entry.boundingBox.min.y = p.y;
+      if (p.z < entry.boundingBox.min.z) entry.boundingBox.min.z = p.z;
+      if (p.x > entry.boundingBox.max.x) entry.boundingBox.max.x = p.x;
+      if (p.y > entry.boundingBox.max.y) entry.boundingBox.max.y = p.y;
+      if (p.z > entry.boundingBox.max.z) entry.boundingBox.max.z = p.z;
+      entry.boundingBox.valid = true;
+      if (p.z < entry.minZ) entry.minZ = p.z;
+      if (p.z > entry.maxZ) entry.maxZ = p.z;
     }
   }
+
+  for (const entry of map.values()) {
+    entry.toolNumbers.sort((a, b) => a - b);
+    if (!Number.isFinite(entry.minZ)) entry.minZ = 0;
+    if (!Number.isFinite(entry.maxZ)) entry.maxZ = 0;
+    if (!entry.boundingBox.valid) {
+      entry.boundingBox.min = { x: 0, y: 0, z: 0 };
+      entry.boundingBox.max = { x: 0, y: 0, z: 0 };
+    }
+  }
+
   return map;
 }
 
@@ -219,5 +318,6 @@ export function buildFilteredParseResult(
     detectedTools: Array.from(detectedToolsSet).sort((a, b) => a - b),
     detectedDNumbers: Array.from(detectedDSet).sort((a, b) => a - b),
     detectedPrograms: full.detectedPrograms.filter((p) => !hiddenSet.has(p)),
+    programMetas: (full.programMetas ?? []).filter((m) => !hiddenSet.has(m.programNumber)),
   };
 }

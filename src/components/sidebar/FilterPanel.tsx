@@ -22,6 +22,8 @@ interface AccordionSectionProps {
   open: boolean;
   onToggle: () => void;
   actions?: React.ReactNode;
+  className?: string;
+  bodyClassName?: string;
   children: React.ReactNode;
 }
 
@@ -31,10 +33,12 @@ const AccordionSection: React.FC<AccordionSectionProps> = ({
   open,
   onToggle,
   actions,
+  className = "",
+  bodyClassName = "",
   children,
 }) => (
-  <section className="border-b border-[#2b2b2b] pb-2.5 last:border-b-0">
-    <div className="flex items-center justify-between gap-1 py-1">
+  <section className={`border-b border-[#2b2b2b] pb-2.5 last:border-b-0 ${className}`}>
+    <div className="flex items-center justify-between gap-1 py-1 shrink-0">
       <button
         onClick={onToggle}
         className="flex items-center gap-1 text-[10.5px] font-semibold text-[#b4b4b4] hover:text-white uppercase tracking-wider min-w-0 transition-colors"
@@ -53,7 +57,7 @@ const AccordionSection: React.FC<AccordionSectionProps> = ({
       </button>
       {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
     </div>
-    {open && <div className="mt-1.5">{children}</div>}
+    {open && <div className={`mt-1.5 ${bodyClassName}`}>{children}</div>}
   </section>
 );
 
@@ -147,11 +151,22 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
 
   const toggleProgramVisibility = (prog: string) => {
     const exists = displayOptions.hiddenPrograms.includes(prog);
+    const nextHidden = exists
+      ? displayOptions.hiddenPrograms.filter((p) => p !== prog)
+      : [...displayOptions.hiddenPrograms, prog];
     onUpdateDisplayOptions({
-      hiddenPrograms: exists
-        ? displayOptions.hiddenPrograms.filter((p) => p !== prog)
-        : [...displayOptions.hiddenPrograms, prog],
+      hiddenPrograms: nextHidden,
     });
+    // チェック操作の結果、表示中のO番号が1件だけになった場合も該当O番号へエディタ頭出し
+    const all = parseResult?.detectedPrograms ?? [];
+    const remaining = all.filter((p) => !nextHidden.includes(p));
+    if (remaining.length === 1) {
+      const onlyProg = remaining[0];
+      const stat = programStats.get(onlyProg);
+      if (stat) {
+        onFocusProgram?.(onlyProg, stat.firstLine);
+      }
+    }
   };
 
   const soloProgram = (prog: string) => {
@@ -191,12 +206,13 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     : 100;
 
   return (
-    <div className="space-y-2">
+    <div className="h-full flex flex-col gap-2">
       {/* 1. 描画オプション（2列コンパクトトグルチップ） */}
       <AccordionSection
         title="描画オプション"
         open={openDraw}
         onToggle={() => setOpenDraw((v) => !v)}
+        className="shrink-0"
       >
         <div className="grid grid-cols-2 gap-1.5">
           {TOGGLE_ITEMS.map(({ key, label, title, accent }) => {
@@ -250,12 +266,13 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         </div>
       </AccordionSection>
 
-      {/* 1.5. 透過ストック (ワーク素材表示) */}
+      {/* 1.5. 透過ストック (ワーク素材表示：ON状態のまま折りたたみ可能) */}
       <AccordionSection
         title="透過ストック (素材)"
         badge={displayOptions.stock.enabled ? "ON" : undefined}
-        open={openStock || displayOptions.stock.enabled}
+        open={openStock}
         onToggle={() => setOpenStock((v) => !v)}
+        className="shrink-0"
         actions={
           <input
             type="checkbox"
@@ -424,13 +441,15 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         </div>
       </AccordionSection>
 
-      {/* 2. プログラム番号 (O番号) */}
+      {/* 2. プログラム番号 (O番号：大量時は上下いっぱいに可変伸長・コメント表示) */}
       {parseResult && parseResult.detectedPrograms.length > 0 && (
         <AccordionSection
           title="プログラム番号 (O)"
           badge={parseResult.detectedPrograms.length}
           open={openPrograms}
           onToggle={() => setOpenPrograms((v) => !v)}
+          className={openPrograms ? "flex-1 min-h-0 flex flex-col" : "shrink-0"}
+          bodyClassName="flex-1 min-h-0 flex flex-col"
           actions={
             <div className="flex items-center gap-2 text-[10.5px]">
               {displayOptions.hiddenPrograms.length > 0 && (
@@ -456,30 +475,46 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             </div>
           }
         >
-          <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
+          <div className="space-y-1 flex-1 min-h-[160px] overflow-y-auto pr-0.5">
             {parseResult.detectedPrograms.map((prog) => {
               const visible = !displayOptions.hiddenPrograms.includes(prog);
+              const isSolo =
+                parseResult.detectedPrograms.length > 1 &&
+                visible &&
+                displayOptions.hiddenPrograms.length === parseResult.detectedPrograms.length - 1;
               const stat = programStats.get(prog);
-              const count = stat?.count ?? 0;
+              const comment = stat?.comment ?? "";
               const timeSec = stat?.timeSec ?? 0;
+              const startLine = stat?.firstLine ?? 1;
               return (
                 <div
                   key={prog}
-                  className={`group flex items-center justify-between py-1 px-2 rounded border transition-colors ${
-                    visible
-                      ? "bg-[#1e1e1e] border-[#2c2c2e] hover:border-[#424246]"
-                      : "bg-[#19191b] border-[#242426] opacity-55 hover:opacity-85"
+                  title={
+                    comment
+                      ? `${prog} (${comment}) — L${startLine} / ${formatDuration(timeSec)}`
+                      : `${prog} — L${startLine} / ${formatDuration(timeSec)}`
+                  }
+                  className={`group flex items-center justify-between gap-1.5 py-1 px-2 rounded border transition-colors ${
+                    isSolo
+                      ? "bg-[#0c4a6e]/40 border-[#38bdf8]/65"
+                      : visible
+                        ? "bg-[#1e1e1e] border-[#2c2c2e] hover:border-[#424246]"
+                        : "bg-[#19191b] border-[#242426] opacity-55 hover:opacity-85"
                   }`}
                 >
-                  <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                  <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={visible}
                       onChange={() => toggleProgramVisibility(prog)}
-                      className="accent-[#0078d4]"
+                      className="accent-[#0078d4] shrink-0"
                     />
-                    <span className="font-mono font-semibold text-[#dcdcaa]">{prog}</span>
-                    <span className="text-[10px] font-mono text-[#6e7681]">({count})</span>
+                    <span className="font-mono font-semibold text-[#dcdcaa] shrink-0">{prog}</span>
+                    {comment && (
+                      <span className="text-[10.5px] text-[#94a3b8] truncate min-w-0">
+                        {comment}
+                      </span>
+                    )}
                   </label>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-[10px] font-mono text-[#38bdf8]">
@@ -488,8 +523,12 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                     {parseResult.detectedPrograms.length > 1 && (
                       <button
                         onClick={() => soloProgram(prog)}
-                        className="opacity-0 group-hover:opacity-100 text-[10px] px-1.5 py-0.5 rounded bg-[#094771] hover:bg-[#0078d4] text-white transition-opacity"
-                        title={`${prog} のみ単独ロード（再生・加工時間・視点フィット）`}
+                        className={`text-[10px] px-1.5 py-0.5 rounded transition-all ${
+                          isSolo
+                            ? "bg-[#0078d4] text-white opacity-100"
+                            : "bg-[#094771] hover:bg-[#0078d4] text-white opacity-70 group-hover:opacity-100"
+                        }`}
+                        title={`${prog} のみ単独表示してエディタ先頭(L${startLine})へ頭出し`}
                       >
                         のみ
                       </button>
@@ -508,6 +547,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         badge={parseResult?.detectedTools.length ?? 0}
         open={openTools}
         onToggle={() => setOpenTools((v) => !v)}
+        className="shrink-0"
         actions={
           displayOptions.hiddenTools.length > 0 ? (
             <button
@@ -569,6 +609,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
           badge={parseResult.detectedDNumbers.length}
           open={openDNums}
           onToggle={() => setOpenDNums((v) => !v)}
+          className="shrink-0"
         >
           <div className="flex flex-wrap gap-1.5">
             {parseResult.detectedDNumbers.map((d) => {
@@ -591,12 +632,13 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         </AccordionSection>
       )}
 
-      {/* 5. Z高さスライス */}
+      {/* 5. Z高さスライス（ON状態のまま折りたたみ可能） */}
       <AccordionSection
         title="Z高さスライス"
         badge={displayOptions.zSliceEnabled ? "ON" : undefined}
-        open={openZSlice || displayOptions.zSliceEnabled}
+        open={openZSlice}
         onToggle={() => setOpenZSlice((v) => !v)}
+        className="shrink-0"
         actions={
           <input
             type="checkbox"

@@ -52,6 +52,7 @@ export interface NcEditorHandle {
   replaceRange: (from: number, to: number, text: string) => boolean;
   replaceEntireDocument: (nextText: string) => boolean;
   scrollToTop: () => void;
+  scrollToLineTop: (lineNumber: number) => void;
   undo: () => void;
   redo: () => void;
   openSearch: () => void;
@@ -460,6 +461,24 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
           const view = viewRef.current;
           if (!view) return;
           performScrollToTop(view, false);
+        },
+        scrollToLineTop: (lineNumber: number) => {
+          const view = viewRef.current;
+          if (!view) return;
+          const clamped = Math.max(1, Math.min(view.state.doc.lines, Math.round(lineNumber)));
+          const line = view.state.doc.line(clamped);
+          view.dispatch({
+            selection: { anchor: line.from },
+            effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 0 }),
+          });
+          window.requestAnimationFrame(() => {
+            if (viewRef.current !== view) return;
+            const ln = Math.max(1, Math.min(view.state.doc.lines, clamped));
+            const targetLine = view.state.doc.line(ln);
+            view.dispatch({
+              effects: EditorView.scrollIntoView(targetLine.from, { y: "start", yMargin: 0 }),
+            });
+          });
         },
         undo: () => {
           const view = viewRef.current;

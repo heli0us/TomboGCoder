@@ -1063,4 +1063,32 @@ M30
         assert_eq!(cut2.modal_state.tool_shape, "ball");
         assert_eq!(cut2.modal_state.tool_name, "H12-R6-80L-50T");
     }
+
+    #[test]
+    fn test_program_metas_extracts_inline_and_following_comments() {
+        let nc = r#"%
+O0123(DRAW.NO.COMMENT)
+G90 G54 G00 X0. Y0.
+G01 X50. F500.
+M30
+O0456
+(SECOND PART SIDE B)
+G90 G54 G00 X10. Y10.
+G01 X60. F400.
+M30
+%"#;
+        let cfg = MachineConfig::default();
+        let res = simulator::simulate_nc(nc, &cfg, None);
+        assert_eq!(
+            res.detected_programs,
+            vec!["O123".to_string(), "O456".to_string()]
+        );
+        assert_eq!(res.program_metas.len(), 2);
+        assert_eq!(res.program_metas[0].program_number, "O123");
+        assert_eq!(res.program_metas[0].comment, "DRAW.NO.COMMENT");
+        assert_eq!(res.program_metas[0].start_line, 2);
+        assert_eq!(res.program_metas[1].program_number, "O456");
+        assert_eq!(res.program_metas[1].comment, "SECOND PART SIDE B");
+        assert_eq!(res.program_metas[1].start_line, 6);
+    }
 }

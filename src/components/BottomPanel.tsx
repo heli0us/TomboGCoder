@@ -1,14 +1,18 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   Cpu,
   Download,
+  FileCode2,
   FileSpreadsheet,
   Info,
+  Layers,
+  RotateCcw,
   Variable,
 } from "lucide-react";
 import {
@@ -19,6 +23,7 @@ import {
   getToolColor,
   motionTypeLabel,
 } from "../types/nc";
+import { computeProgramStats } from "../utils/filterResult";
 
 export type BottomTab = "cycle" | "problems" | "modal" | "macros";
 
@@ -35,9 +40,13 @@ interface BottomPanelProps {
   heightPx: number;
   onToggleCollapse: () => void;
   parseResult: ParseResult | null;
+  fullParseResult?: ParseResult | null;
+  hiddenPrograms?: string[];
   fileStats: FileStatsSummary;
   activeSegment: PathSegment | null;
   programFilterLabel?: string | null;
+  onSoloProgram?: (prog: string, startLine: number) => void;
+  onShowAllPrograms?: () => void;
   onJumpToLine: (lineNumber: number) => void;
   onExportCsv: () => void;
   onExportHtml: () => void;
@@ -50,19 +59,47 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
   heightPx,
   onToggleCollapse,
   parseResult,
+  fullParseResult,
+  hiddenPrograms = [],
   fileStats,
   activeSegment,
   programFilterLabel,
+  onSoloProgram,
+  onShowAllPrograms,
   onJumpToLine,
   onExportCsv,
   onExportHtml,
 }) => {
+  const [showProgramTable, setShowProgramTable] = useState(true);
   const diagnostics = parseResult?.diagnostics ?? [];
   const errorCount = diagnostics.filter((d) => d.severity === "error").length;
   const warnCount = diagnostics.filter((d) => d.severity === "warning").length;
   const macroVars = parseResult?.macroVariables ?? [];
   const ct = parseResult?.cycleTime;
   const bb = parseResult?.boundingBox;
+
+  const baseFullResult = fullParseResult ?? parseResult;
+  const allPrograms = baseFullResult?.detectedPrograms ?? [];
+  const hasMultiPrograms = allPrograms.length > 1;
+  const hiddenSet = useMemo(() => new Set(hiddenPrograms), [hiddenPrograms]);
+  const activePrograms = useMemo(
+    () => allPrograms.filter((p) => !hiddenSet.has(p)),
+    [allPrograms, hiddenSet],
+  );
+  const programSummaries = useMemo(() => {
+    const statsMap = computeProgramStats(baseFullResult);
+    return allPrograms
+      .map((prog) => statsMap.get(prog))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+  }, [baseFullResult, allPrograms]);
+  const grandTotalTimeSec = Math.max(
+    programSummaries.reduce((acc, s) => acc + s.timeSec, 0),
+    0.001,
+  );
+  const soloProgSummary =
+    hasMultiPrograms && activePrograms.length === 1
+      ? programSummaries.find((s) => s.programNumber === activePrograms[0]) ?? null
+      : null;
 
   const totalSec = Math.max(ct?.totalTimeSec ?? 0, 0.001);
   const cutPct = ((ct?.cutTimeSec ?? 0) / totalSec) * 100;
@@ -198,9 +235,65 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
         <div className="flex-1 overflow-auto p-3 text-xs">
           {activeTab === "cycle" && ct && (
             <div className="space-y-3">
+              {/* 複数O番号ファイル時の集計スコープ表示＆切替バー */}
+              {hasMultiPrograms && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[#20232b] border border-[#2f3545]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Layers className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                    {hiddenPrograms.length === 0 ? (
+                      <span className="text-[11px] text-[#e2e8f0]">
+                        <span className="font-semibold text-[#7dd3fc]">
+                          全 {allPrograms.length} プログラム合算
+                        </span>
+                        <span className="text-[#8e95a2] ml-2">
+                          下のO番号行をクリックすると単独サマリー＆頭出し表示へ切り替えられます
+                        </span>
+                      </span>
+                    ) : soloProgSummary ? (
+                      <span className="text-[11px] text-[#e2e8f0] truncate">
+                        単独表示中:{" "}
+                        <span className="font-mono font-semibold text-[#dcdcaa]">
+                          {soloProgSummary.programNumber}
+                        </span>
+                        {soloProgSummary.comment && (
+                          <span className="text-[#94a3b8] ml-1.5">
+                            ({soloProgSummary.comment})
+                          </span>
+                        )}
+                        <span className="text-[#6e7681] font-mono ml-2">
+                          L{soloProgSummary.firstLine}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-[#e2e8f0]">
+                        選択中:{" "}
+                        <span className="font-mono font-semibold text-[#7dd3fc]">
+                          {activePrograms.length} / {allPrograms.length} プログラム合算
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                  {hiddenPrograms.length > 0 && onShowAllPrograms && (
+                    <button
+                      onClick={onShowAllPrograms}
+                      className="px-2 py-0.5 rounded bg-[#0c4a6e]/70 hover:bg-[#0284c7] border border-[#38bdf8]/50 text-[#e0f2fe] text-[10.5px] font-medium flex items-center gap-1 shrink-0 transition-colors"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      全{allPrograms.length}件合算に戻す
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-3 lg:grid-cols-6 gap-2.5">
                 <div className="bg-[#252526] border border-[#3c3c3c] rounded p-2">
-                  <div className="text-[10.5px] text-[#94a3b8]">総サイクルタイム</div>
+                  <div className="text-[10.5px] text-[#94a3b8] truncate">
+                    {hasMultiPrograms
+                      ? soloProgSummary
+                        ? `サイクルタイム (${soloProgSummary.programNumber})`
+                        : `総サイクルタイム (${activePrograms.length}件合算)`
+                      : "総サイクルタイム"}
+                  </div>
                   <div className="text-base font-mono font-bold text-[#38bdf8]">
                     {formatDuration(ct.totalTimeSec)}
                   </div>
@@ -241,7 +334,9 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   <div className="text-[10.5px] text-[#94a3b8]">プログラム / 文字数</div>
                   <div className="font-mono text-[11px] text-[#e2e8f0] leading-snug">
                     <span className="text-[#dcdcaa] font-semibold">
-                      {fileStats.programCount}件
+                      {hasMultiPrograms && hiddenPrograms.length > 0
+                        ? `${activePrograms.length}/${fileStats.programCount}件`
+                        : `${fileStats.programCount}件`}
                     </span>
                     <span className="text-[#6e7681] mx-1">/</span>
                     <span className="text-[#9cdcfe]">
@@ -297,58 +392,206 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 </div>
               </div>
 
-              <table className="w-full text-left border-collapse font-mono text-[11.5px]">
-                <thead>
-                  <tr className="border-b border-[#3c3c3c] text-[#94a3b8] text-[10.5px]">
-                    <th className="py-1 pr-3">工具</th>
-                    <th className="py-1 pr-3">D番号 / 径</th>
-                    <th className="py-1 pr-3 text-right">切削距離</th>
-                    <th className="py-1 pr-3 text-right">早送り距離</th>
-                    <th className="py-1 pr-3 text-right">切削時間</th>
-                    <th className="py-1 pr-3 text-right">合計時間</th>
-                    <th className="py-1 pr-3 text-right">最小Z</th>
-                    <th className="py-1">コメント</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ct.tools.map((t) => (
-                    <tr
-                      key={t.toolNumber}
-                      className="border-b border-[#2d2d2d] hover:bg-[#2a2d2e]"
-                    >
-                      <td className="py-1 pr-3 font-semibold flex items-center gap-1.5">
-                        <span
-                          className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: getToolColor(t.toolNumber) }}
-                        />
-                        T{String(t.toolNumber).padStart(2, "0")}
-                      </td>
-                      <td className="py-1 pr-3 text-[#cbd5e1]">
-                        {t.dNumbers.length > 0
-                          ? t.dNumbers.map((d) => `D${String(d).padStart(2, "0")}`).join(",")
-                          : "-"}{" "}
-                        {t.toolDiameter > 0 ? `(Ø${t.toolDiameter.toFixed(1)})` : ""}
-                      </td>
-                      <td className="py-1 pr-3 text-right">{t.cutDistanceMm.toFixed(1)} mm</td>
-                      <td className="py-1 pr-3 text-right text-[#94a3b8]">
-                        {t.rapidDistanceMm.toFixed(1)} mm
-                      </td>
-                      <td className="py-1 pr-3 text-right text-[#4ade80]">
-                        {formatDuration(t.cutTimeSec)}
-                      </td>
-                      <td className="py-1 pr-3 text-right text-[#38bdf8] font-semibold">
-                        {formatDuration(t.totalTimeSec)}
-                      </td>
-                      <td className="py-1 pr-3 text-right text-[#fbbf24]">
-                        {t.minZ.toFixed(2)}
-                      </td>
-                      <td className="py-1 text-[#858585] font-sans truncate max-w-[240px]">
-                        {t.commentHint ?? ""}
-                      </td>
+              {/* 複数O番号ファイル用：プログラム (O番号) 別サマリーテーブル */}
+              {hasMultiPrograms && (
+                <div className="bg-[#1e1e1e] border border-[#2f2f32] rounded-md overflow-hidden">
+                  <button
+                    onClick={() => setShowProgramTable((v) => !v)}
+                    className="w-full px-2.5 py-1.5 bg-[#232428] border-b border-[#2f2f32] flex items-center justify-between text-[11px] font-semibold text-[#e2e8f0] hover:bg-[#2a2c32] transition-colors"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      {showProgramTable ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-[#94a3b8]" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-[#94a3b8]" />
+                      )}
+                      <FileCode2 className="w-3.5 h-3.5 text-[#dcdcaa]" />
+                      プログラム (O番号) 別サマリー ({programSummaries.length}件)
+                    </span>
+                    <span className="text-[10px] font-normal text-[#8e95a2]">
+                      行クリックで単独表示＆エディタ頭出し
+                    </span>
+                  </button>
+
+                  {showProgramTable && (
+                    <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                      <table className="w-full text-left border-collapse font-mono text-[11px]">
+                        <thead className="sticky top-0 bg-[#1e1e1e] z-10">
+                          <tr className="border-b border-[#323236] text-[#94a3b8] text-[10px]">
+                            <th className="py-1.5 pl-2.5 pr-2">O番号</th>
+                            <th className="py-1.5 pr-3 font-sans">コメント</th>
+                            <th className="py-1.5 pr-3 text-right">加工時間</th>
+                            <th className="py-1.5 pr-3 text-right">切削距離</th>
+                            <th className="py-1.5 pr-3">使用工具</th>
+                            <th className="py-1.5 pr-3 text-right">範囲 (X×Y×Z)</th>
+                            <th className="py-1.5 pr-3 text-right">最小Z</th>
+                            <th className="py-1.5 pr-2.5 text-right font-sans">状態</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {programSummaries.map((p) => {
+                            const visible = !hiddenSet.has(p.programNumber);
+                            const isSolo =
+                              visible && activePrograms.length === 1;
+                            const sharePct = Math.min(
+                              100,
+                              (p.timeSec / grandTotalTimeSec) * 100,
+                            );
+                            const dimText = p.boundingBox.valid
+                              ? `${(p.boundingBox.max.x - p.boundingBox.min.x).toFixed(0)}×${(p.boundingBox.max.y - p.boundingBox.min.y).toFixed(0)}×${(p.boundingBox.max.z - p.boundingBox.min.z).toFixed(0)}`
+                              : "-";
+                            return (
+                              <tr
+                                key={p.programNumber}
+                                onClick={() => onSoloProgram?.(p.programNumber, p.firstLine)}
+                                className={`border-b border-[#28282b] cursor-pointer transition-colors ${
+                                  isSolo
+                                    ? "bg-[#0c4a6e]/40 hover:bg-[#0c4a6e]/55"
+                                    : visible
+                                      ? "hover:bg-[#2a2d32]"
+                                      : "opacity-45 hover:opacity-80 hover:bg-[#25272c]"
+                                }`}
+                                title={
+                                  isSolo
+                                    ? "クリックで全プログラム表示へ戻す"
+                                    : `${p.programNumber} のみ単独表示して L${p.firstLine} へ頭出し`
+                                }
+                              >
+                                <td className="py-1.5 pl-2.5 pr-2 font-semibold text-[#dcdcaa] whitespace-nowrap">
+                                  {p.programNumber}
+                                </td>
+                                <td className="py-1.5 pr-3 font-sans text-[#cbd5e1] truncate max-w-[200px]">
+                                  {p.comment || <span className="text-[#5a606c]">-</span>}
+                                </td>
+                                <td className="py-1.5 pr-3 text-right whitespace-nowrap">
+                                  <div className="inline-flex flex-col items-end gap-0.5">
+                                    <span className="text-[#38bdf8] font-semibold">
+                                      {formatDuration(p.timeSec)}
+                                    </span>
+                                    <span className="w-14 h-1 rounded-full bg-[#2a2d34] overflow-hidden block">
+                                      <span
+                                        className="h-full bg-[#38bdf8] block"
+                                        style={{ width: `${Math.max(3, sharePct)}%` }}
+                                      />
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="py-1.5 pr-3 text-right text-[#4ade80] whitespace-nowrap">
+                                  {p.cutDistanceMm.toFixed(1)} mm
+                                </td>
+                                <td className="py-1.5 pr-3">
+                                  <div className="flex flex-wrap gap-1 max-w-[180px]">
+                                    {p.toolNumbers.length > 0 ? (
+                                      p.toolNumbers.map((tn) => (
+                                        <span
+                                          key={tn}
+                                          className="inline-flex items-center gap-1 px-1 py-0 rounded bg-[#25262b] border border-[#34363d] text-[10px] text-[#e2e8f0]"
+                                        >
+                                          <span
+                                            className="w-1.5 h-1.5 rounded-full"
+                                            style={{ backgroundColor: getToolColor(tn) }}
+                                          />
+                                          T{String(tn).padStart(2, "0")}
+                                        </span>
+                                      ))
+                                    ) : (
+                                      <span className="text-[#5a606c]">-</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-1.5 pr-3 text-right text-[#cbd5e1] whitespace-nowrap">
+                                  {dimText}
+                                </td>
+                                <td className="py-1.5 pr-3 text-right text-[#fbbf24] whitespace-nowrap">
+                                  {p.count > 0 ? p.minZ.toFixed(2) : "-"}
+                                </td>
+                                <td className="py-1.5 pr-2.5 text-right font-sans whitespace-nowrap">
+                                  {isSolo ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#0078d4] text-white text-[9.5px] font-medium">
+                                      単独表示中
+                                    </span>
+                                  ) : visible ? (
+                                    <span className="text-[10px] text-[#8e95a2]">表示中</span>
+                                  ) : (
+                                    <span className="text-[10px] text-[#5a606c]">非表示</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 工具別サマリーテーブル */}
+              <div>
+                {hasMultiPrograms && (
+                  <div className="text-[10.5px] font-semibold text-[#94a3b8] mb-1">
+                    工具別サマリー（
+                    {soloProgSummary
+                      ? `${soloProgSummary.programNumber} のみ`
+                      : hiddenPrograms.length === 0
+                        ? `全 ${allPrograms.length} プログラム合算`
+                        : `選択中の ${activePrograms.length} プログラム合算`}
+                    ）
+                  </div>
+                )}
+                <table className="w-full text-left border-collapse font-mono text-[11.5px]">
+                  <thead>
+                    <tr className="border-b border-[#3c3c3c] text-[#94a3b8] text-[10.5px]">
+                      <th className="py-1 pr-3">工具</th>
+                      <th className="py-1 pr-3">D番号 / 径</th>
+                      <th className="py-1 pr-3 text-right">切削距離</th>
+                      <th className="py-1 pr-3 text-right">早送り距離</th>
+                      <th className="py-1 pr-3 text-right">切削時間</th>
+                      <th className="py-1 pr-3 text-right">合計時間</th>
+                      <th className="py-1 pr-3 text-right">最小Z</th>
+                      <th className="py-1">コメント</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {ct.tools.map((t) => (
+                      <tr
+                        key={t.toolNumber}
+                        className="border-b border-[#2d2d2d] hover:bg-[#2a2d2e]"
+                      >
+                        <td className="py-1 pr-3 font-semibold flex items-center gap-1.5">
+                          <span
+                            className="w-2 h-2 rounded-full"
+                            style={{ backgroundColor: getToolColor(t.toolNumber) }}
+                          />
+                          T{String(t.toolNumber).padStart(2, "0")}
+                        </td>
+                        <td className="py-1 pr-3 text-[#cbd5e1]">
+                          {t.dNumbers.length > 0
+                            ? t.dNumbers.map((d) => `D${String(d).padStart(2, "0")}`).join(",")
+                            : "-"}{" "}
+                          {t.toolDiameter > 0 ? `(Ø${t.toolDiameter.toFixed(1)})` : ""}
+                        </td>
+                        <td className="py-1 pr-3 text-right">{t.cutDistanceMm.toFixed(1)} mm</td>
+                        <td className="py-1 pr-3 text-right text-[#94a3b8]">
+                          {t.rapidDistanceMm.toFixed(1)} mm
+                        </td>
+                        <td className="py-1 pr-3 text-right text-[#4ade80]">
+                          {formatDuration(t.cutTimeSec)}
+                        </td>
+                        <td className="py-1 pr-3 text-right text-[#38bdf8] font-semibold">
+                          {formatDuration(t.totalTimeSec)}
+                        </td>
+                        <td className="py-1 pr-3 text-right text-[#fbbf24]">
+                          {t.minZ.toFixed(2)}
+                        </td>
+                        <td className="py-1 text-[#858585] font-sans truncate max-w-[240px]">
+                          {t.commentHint ?? ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

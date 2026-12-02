@@ -35,6 +35,7 @@ export interface SearchScopeRange {
 export const setSearchScopeEffect = StateEffect.define<SearchScopeRange | null>();
 
 const searchScopeMark = Decoration.mark({ class: "cm-search-scope" });
+const searchScopeLine = Decoration.line({ class: "cm-search-scope-line" });
 
 /** 選択範囲内検索・置換のロック範囲を保持し、編集に合わせて位置を自動追従＋背景ハイライトする StateField */
 export const searchScopeField = StateField.define<SearchScopeRange | null>({
@@ -56,10 +57,30 @@ export const searchScopeField = StateField.define<SearchScopeRange | null>({
     return next;
   },
   provide: (f) =>
-    EditorView.decorations.from(f, (scope): DecorationSet => {
+    EditorView.decorations.compute([f], (state): DecorationSet => {
+      const scope = state.field(f);
       if (!scope || scope.to <= scope.from) return Decoration.none;
+      const docLen = state.doc.length;
+      const safeFrom = Math.max(0, Math.min(scope.from, docLen));
+      const safeTo = Math.max(safeFrom, Math.min(scope.to, docLen));
+      if (safeTo <= safeFrom) return Decoration.none;
+
       const builder = new RangeSetBuilder<Decoration>();
-      builder.add(scope.from, scope.to, searchScopeMark);
+      const startLine = state.doc.lineAt(safeFrom).number;
+      // 末尾が行頭ちょうど(改行直後)にある場合はその次の空行まで塗らない
+      const endPosForLine =
+        safeTo > safeFrom && state.doc.lineAt(safeTo).from === safeTo ? safeTo - 1 : safeTo;
+      const endLine = state.doc.lineAt(endPosForLine).number;
+
+      for (let ln = startLine; ln <= endLine; ln++) {
+        const line = state.doc.line(ln);
+        builder.add(line.from, line.from, searchScopeLine);
+        const segFrom = Math.max(line.from, safeFrom);
+        const segTo = Math.min(line.to, safeTo);
+        if (segTo > segFrom) {
+          builder.add(segFrom, segTo, searchScopeMark);
+        }
+      }
       return builder.finish();
     }),
 });
@@ -366,8 +387,11 @@ function createCustomSearchPanel(view: EditorView): Panel {
     '<path d="M4 4l8 8"/><path d="M12 4l-8 8"/>',
     "閉じる (Esc)",
     () => closeSearchPanel(view),
+    "cm-vsc-close-btn",
   );
-  closeBtn.name = "close";
+  // ※ name="close" を付けると @codemirror/search の組み込みCSS (position: absolute) が当たり
+  // 隣のボタンへ被さるため data-action 属性を使用する
+  closeBtn.dataset.action = "close";
 
   const findActions = document.createElement("div");
   findActions.className = "cm-vsc-actions";

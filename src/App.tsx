@@ -1812,6 +1812,48 @@ export function App() {
     [effectiveResult],
   );
 
+  const handleFocusProgram = useCallback(
+    (prog: string, firstLine: number) => {
+      const targetLine = Math.max(1, firstLine);
+      if (!editorOpen) {
+        setEditorOpen(true);
+        window.setTimeout(() => {
+          ncEditorRef.current?.scrollToLineTop(targetLine);
+        }, 60);
+      } else {
+        window.requestAnimationFrame(() => {
+          ncEditorRef.current?.scrollToLineTop(targetLine);
+        });
+      }
+      const meta = parseResult?.programMetas?.find((m) => m.programNumber === prog);
+      const suffix = meta?.comment ? ` (${meta.comment})` : "";
+      showToast(`${prog}${suffix} を単独表示・L${targetLine} へ頭出ししました`);
+    },
+    [editorOpen, parseResult, showToast],
+  );
+
+  const handleSoloProgramFromSummary = useCallback(
+    (prog: string, firstLine: number) => {
+      const all = parseResult?.detectedPrograms ?? [];
+      if (all.length <= 1) {
+        handleFocusProgram(prog, firstLine);
+        return;
+      }
+      const nextHidden = all.filter((p) => p !== prog);
+      const alreadySolo =
+        displayOptions.hiddenPrograms.length === nextHidden.length &&
+        !displayOptions.hiddenPrograms.includes(prog);
+      if (alreadySolo) {
+        setDisplayOptions((prev) => ({ ...prev, hiddenPrograms: [] }));
+        showToast(`全 ${all.length} プログラム表示へ戻しました`);
+      } else {
+        setDisplayOptions((prev) => ({ ...prev, hiddenPrograms: nextHidden }));
+        handleFocusProgram(prog, firstLine);
+      }
+    },
+    [parseResult, displayOptions.hiddenPrograms, handleFocusProgram, showToast],
+  );
+
   const handleActivityClick = (tab: SidebarTab) => {
     if (sidebarOpen && sidebarTab === tab) {
       setSidebarOpen(false);
@@ -2034,9 +2076,7 @@ export function App() {
                 onUpdateDisplayOptions={(patch) =>
                   setDisplayOptions((prev) => ({ ...prev, ...patch }))
                 }
-                onFocusProgram={(prog) => {
-                  showToast(`${prog} を単独表示しました（再生・加工時間も連動）`);
-                }}
+                onFocusProgram={handleFocusProgram}
                 machineProfiles={machineProfiles}
                 activeMachineProfile={activeMachineProfile}
                 onSelectMachineProfile={handleSelectMachineProfile}
@@ -2260,9 +2300,16 @@ export function App() {
             heightPx={bottomHeight}
             onToggleCollapse={() => setBottomCollapsed((v) => !v)}
             parseResult={effectiveResult}
+            fullParseResult={parseResult}
+            hiddenPrograms={displayOptions.hiddenPrograms}
             fileStats={fileStats}
             activeSegment={activeSegment}
             programFilterLabel={programFilterLabel}
+            onSoloProgram={handleSoloProgramFromSummary}
+            onShowAllPrograms={() => {
+              setDisplayOptions((prev) => ({ ...prev, hiddenPrograms: [] }));
+              showToast("全プログラム表示へ戻しました");
+            }}
             onJumpToLine={jumpToLine}
             onExportCsv={handleExportCsv}
             onExportHtml={handleExportHtml}
@@ -2356,9 +2403,16 @@ export function App() {
         onToggleSkipToolChangeTime={handleToggleSkipToolChangeTime}
         recentFilesCount={recentFiles.length}
         onResetCameraViews={() => {
-          savePaneCamerasToStorage(defaultSavedPaneCameras());
+          savePaneCamerasToStorage(
+            defaultSavedPaneCameras({
+              main: appPreferences.defaultMainView,
+              sub1: appPreferences.defaultSub1View,
+              sub2: appPreferences.defaultSub2View,
+              sub3: appPreferences.defaultSub3View,
+            }),
+          );
           setCameraCommand((c) => ({ preset: "resetAll", seq: (c?.seq ?? 0) + 1 }));
-          showToast("カメラ角度を初期位置へリセットしました");
+          showToast("カメラ角度を設定済みのデフォルト視点へリセットしました");
         }}
         onClearRecentFiles={() => {
           handleClearRecentFiles();

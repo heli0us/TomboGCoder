@@ -29,6 +29,7 @@ interface TraceBarProps {
   playbackSpeed: number;
   skipToolChangeTime: boolean;
   breakReason: string | null;
+  barRef?: React.RefObject<HTMLDivElement | null>;
   liveTimeTextRef: React.RefObject<HTMLSpanElement | null>;
   seekFillRef: React.RefObject<HTMLDivElement | null>;
   seekKnobTrackRef: React.RefObject<HTMLDivElement | null>;
@@ -75,6 +76,7 @@ export const TraceBar: React.FC<TraceBarProps> = ({
   playbackSpeed,
   skipToolChangeTime,
   breakReason,
+  barRef,
   liveTimeTextRef,
   seekFillRef,
   seekKnobTrackRef,
@@ -245,7 +247,10 @@ export const TraceBar: React.FC<TraceBarProps> = ({
     SPEED_OPTIONS.find((o) => o.value === playbackSpeed)?.label ?? `${playbackSpeed}x`;
 
   return (
-    <div className="absolute bottom-2.5 left-3 right-3 z-20 bg-[#13151b]/90 border border-[#2b303c] rounded-xl px-3 py-1.5 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl flex flex-col gap-1 select-none">
+    <div
+      ref={barRef}
+      className="absolute bottom-2.5 left-3 right-3 z-20 bg-[#13151b]/90 border border-[#2b303c] rounded-xl px-3 py-1.5 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl flex flex-col gap-1 select-none"
+    >
       {/* ブレイク停止バナー */}
       {breakReason && (
         <div className="flex items-center gap-1.5 text-[10.5px] text-[#fca5a5] bg-[#7f1d1d]/35 border border-[#ef4444]/50 rounded-md px-2 py-0.5">

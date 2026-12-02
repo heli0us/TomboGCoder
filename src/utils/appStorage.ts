@@ -24,6 +24,7 @@ import {
   FUNCTION_KEYS,
   type FunctionKeyMap,
   type ViewportBgTheme,
+  isValidDefaultViewAngle,
   isValidFunctionKeyAction,
 } from "../types/preferences";
 
@@ -146,6 +147,18 @@ export function loadSavedAppPreferences(): AppPreferences {
       viewportBg: isViewportBgTheme(p.viewportBg)
         ? p.viewportBg
         : DEFAULT_APP_PREFERENCES.viewportBg,
+      defaultMainView: isValidDefaultViewAngle(p.defaultMainView)
+        ? p.defaultMainView
+        : DEFAULT_APP_PREFERENCES.defaultMainView,
+      defaultSub1View: isValidDefaultViewAngle(p.defaultSub1View)
+        ? p.defaultSub1View
+        : DEFAULT_APP_PREFERENCES.defaultSub1View,
+      defaultSub2View: isValidDefaultViewAngle(p.defaultSub2View)
+        ? p.defaultSub2View
+        : DEFAULT_APP_PREFERENCES.defaultSub2View,
+      defaultSub3View: isValidDefaultViewAngle(p.defaultSub3View)
+        ? p.defaultSub3View
+        : DEFAULT_APP_PREFERENCES.defaultSub3View,
       smoothSeekBar:
         typeof p.smoothSeekBar === "boolean"
           ? p.smoothSeekBar

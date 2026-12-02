@@ -186,6 +186,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   const stockGroupRef = useRef<THREE.Group | null>(null);
   const measureGroupRef = useRef<THREE.Group | null>(null);
   const pathHandlesRef = useRef<PathBufferHandles | null>(null);
+  const traceBarRef = useRef<HTMLDivElement | null>(null);
   const liveTimeTextRef = useRef<HTMLSpanElement | null>(null);
 
   // シークバーの 60fps/120fps GPU合成アニメーション用 Refs（React再レンダリング負荷ゼロ）
@@ -642,23 +643,47 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       dir.normalize();
     }
 
+    // main ペイン下部にはシークバー (TraceBar) がオーバーレイ表示されるため、
+    // 見えない下部領域として除外し、可視領域の中央へ正確にセンタリングする
+    const isMainPane = paneId === "main";
+    const traceBarH = isMainPane ? (traceBarRef.current?.offsetHeight ?? 74) : 0;
+    const bottomInset = isMainPane ? Math.min(h * 0.42, traceBarH + 16) : 0;
+    const topInset = isMainPane ? Math.min(h * 0.1, 18) : 0;
+    const effectiveH = Math.max(80, h - bottomInset - topInset);
+    const shiftPx = (bottomInset - topInset) * 0.5;
+
+    // カメラの画面上方向ベクトル (camUp) を算出（全アングルで共通）
+    const worldUp = new THREE.Vector3(0, 0, 1);
+    const rightVec = new THREE.Vector3().crossVectors(worldUp, dir);
+    if (rightVec.lengthSq() < 1e-10) {
+      rightVec.set(1, 0, 0);
+    } else {
+      rightVec.normalize();
+    }
+    const camUpVec = new THREE.Vector3().crossVectors(dir, rightVec).normalize();
+
     suppressAutoPerspRef.current = true;
     try {
       if (useOrtho) {
-        const margin = paneId === "main" ? 1.18 : 1.14;
-        const { center, halfHeight, camDist } = computeOrthoFitMetrics(
+        const margin = isMainPane ? 1.16 : 1.14;
+        const { center, halfHeight: effHalfHeight, camDist } = computeOrthoFitMetrics(
           bboxRef.current,
           dir,
           w,
-          h,
+          effectiveH,
           margin,
         );
-        controls.target.copy(center);
-        orthoCamera.position.copy(center).addScaledVector(dir, camDist);
-        orthoCamera.top = halfHeight;
-        orthoCamera.bottom = -halfHeight;
-        orthoCamera.left = -halfHeight * aspect;
-        orthoCamera.right = halfHeight * aspect;
+        // 有効可視高さ effectiveH にフィットする表示半高さをペイン全高 h 基準へ換算
+        const fullHalfHeight = effHalfHeight * (h / effectiveH);
+        const worldShift = shiftPx * ((2 * fullHalfHeight) / Math.max(1, h));
+        const shiftedTarget = center.clone().addScaledVector(camUpVec, -worldShift);
+
+        controls.target.copy(shiftedTarget);
+        orthoCamera.position.copy(shiftedTarget).addScaledVector(dir, camDist);
+        orthoCamera.top = fullHalfHeight;
+        orthoCamera.bottom = -fullHalfHeight;
+        orthoCamera.left = -fullHalfHeight * aspect;
+        orthoCamera.right = fullHalfHeight * aspect;
         orthoCamera.zoom = 1;
         orthoCamera.near = 0.1;
         orthoCamera.far = Math.max(25000, camDist * 4);
@@ -667,16 +692,21 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         controls.object = orthoCamera;
         controls.update();
       } else {
-        const margin = paneId === "main" ? 1.25 : 1.18;
+        const margin = isMainPane ? 1.22 : 1.18;
         const { center, dist } = computeFitCameraMetrics(
           bboxRef.current,
           perspCamera.fov,
           w,
           h,
           margin,
+          effectiveH,
         );
-        controls.target.copy(center);
-        perspCamera.position.copy(center).addScaledVector(dir, dist);
+        const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(perspCamera.fov * 0.5));
+        const worldShift = shiftPx * ((2 * dist * tanHalfFov) / Math.max(1, h));
+        const shiftedTarget = center.clone().addScaledVector(camUpVec, -worldShift);
+
+        controls.target.copy(shiftedTarget);
+        perspCamera.position.copy(shiftedTarget).addScaledVector(dir, dist);
         perspCamera.near = Math.max(0.1, dist * 0.001);
         perspCamera.far = Math.max(10000, dist * 25);
         perspCamera.aspect = aspect;
@@ -718,9 +748,15 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     applyPaneDirectionFit(paneId, getPresetDirection(action), action, true);
   };
 
-  /** 全ペインの角度・位置をデフォルト (ISO / XY / XZ / YZ) へリセット */
+  /** 全ペインの角度・位置を設定済みのデフォルト視点へリセット */
   const resetAllViewsToDefault = () => {
-    const defaults = defaultSavedPaneCameras();
+    const prefs = appPrefsRef.current;
+    const defaults = defaultSavedPaneCameras({
+      main: prefs.defaultMainView,
+      sub1: prefs.defaultSub1View,
+      sub2: prefs.defaultSub2View,
+      sub3: prefs.defaultSub3View,
+    });
     for (const paneId of ALL_PANE_IDS) {
       const def = defaults[paneId];
       const dir = new THREE.Vector3(def.dir[0], def.dir[1], def.dir[2]);
@@ -2530,6 +2566,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         playbackSpeed={playbackSpeed}
         skipToolChangeTime={skipToolChangeTime}
         breakReason={breakReason}
+        barRef={traceBarRef}
         liveTimeTextRef={liveTimeTextRef}
         seekFillRef={seekFillRef}
         seekKnobTrackRef={seekKnobTrackRef}

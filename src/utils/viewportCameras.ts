@@ -94,16 +94,25 @@ export function cameraPresetToPaneAngle(preset: CameraPreset): Exclude<PaneViewA
   }
 }
 
-export function defaultSavedPaneCameras(): SavedPaneCameraMap {
+export interface DefaultPaneAnglesConfig {
+  main?: Exclude<PaneViewAngle, "custom">;
+  sub1?: Exclude<PaneViewAngle, "custom">;
+  sub2?: Exclude<PaneViewAngle, "custom">;
+  sub3?: Exclude<PaneViewAngle, "custom">;
+}
+
+export function defaultSavedPaneCameras(
+  overrides?: DefaultPaneAnglesConfig,
+): SavedPaneCameraMap {
   const mk = (angle: Exclude<PaneViewAngle, "custom">): SavedPaneCamera => {
     const v = getPresetDirection(angle);
     return { angle, dir: [v.x, v.y, v.z] };
   };
   return {
-    main: mk("iso"),
-    sub1: mk("top"),
-    sub2: mk("front"),
-    sub3: mk("right"),
+    main: mk(overrides?.main ?? "iso"),
+    sub1: mk(overrides?.sub1 ?? "top"),
+    sub2: mk(overrides?.sub2 ?? "front"),
+    sub3: mk(overrides?.sub3 ?? "right"),
   };
 }
 
@@ -210,13 +219,14 @@ export function computeLayoutPaneRects(
   ];
 }
 
-/** バウンディングボックス全体が指定ペインに収まるカメラ距離と中心を算出 */
+/** バウンディングボックス全体が指定ペイン（下部・上部の不可視インセット除外後）に収まるカメラ距離と中心を算出 */
 export function computeFitCameraMetrics(
   bb: BoundingBox,
   fovDeg: number,
   paneW: number,
   paneH: number,
   marginFactor = 1.24,
+  effectivePaneH?: number,
 ): { center: THREE.Vector3; dist: number } {
   const min = bb.valid ? bb.min : { x: -50, y: -50, z: -20 };
   const max = bb.valid ? bb.max : { x: 100, y: 100, z: 50 };
@@ -228,10 +238,14 @@ export function computeFitCameraMetrics(
   const sizeY = Math.max(max.y - min.y, 10);
   const sizeZ = Math.max(max.z - min.z, 10);
 
-  const aspect = Math.max(1, paneW) / Math.max(1, paneH);
-  const vFovRad = (fovDeg * Math.PI) / 180;
-  const hFovRad = 2 * Math.atan(Math.tan(vFovRad * 0.5) * aspect);
-  const halfMinFov = Math.min(vFovRad, hFovRad) * 0.5;
+  const safeW = Math.max(1, paneW);
+  const safeH = Math.max(1, paneH);
+  const safeEffH = Math.max(1, Math.min(safeH, effectivePaneH ?? safeH));
+  const aspect = safeW / safeH;
+  const tanHalfV = Math.tan(((fovDeg * Math.PI) / 180) * 0.5);
+  const tanHalfH = tanHalfV * aspect;
+  const tanHalfVEff = tanHalfV * (safeEffH / safeH);
+  const halfMinFov = Math.atan(Math.min(tanHalfVEff, tanHalfH));
 
   const radius = Math.max(Math.hypot(sizeX, sizeY, sizeZ) * 0.5, 25);
   const dist = (radius / Math.max(0.15, Math.sin(halfMinFov))) * marginFactor;

@@ -464,6 +464,15 @@ pub struct MacroVariableEntry {
     pub scope: String,
 }
 
+/// 各プログラム番号 (O番号) のメタ情報
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgramMeta {
+    pub program_number: String,
+    pub comment: String,
+    pub start_line: usize,
+}
+
 /// 解析結果
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -476,6 +485,8 @@ pub struct ParseResult {
     pub detected_tools: Vec<u32>,
     pub detected_d_numbers: Vec<u32>,
     pub detected_programs: Vec<String>,
+    /// 各 O番号ごとのコメント・先頭行番号（ソース出現順）
+    pub program_metas: Vec<ProgramMeta>,
     /// D番号のコメント抽出値（(D=1 OFFSET=2.7) -> D1=5.4）
     pub extracted_tool_diameters: HashMap<u32, f64>,
     /// T番号のコメント抽出工具仕様（(T=1 DIA=10. NAME=EMS) 等）

@@ -31,6 +31,8 @@ import {
   type AppPreferences,
   DEFAULT_APP_PREFERENCES,
   DEFAULT_FUNCTION_KEY_MAP,
+  DEFAULT_VIEW_ANGLE_OPTIONS,
+  type DefaultViewAngle,
   FUNCTION_KEYS,
   FUNCTION_KEY_ACTION_OPTIONS,
   type FunctionKey,
@@ -401,6 +403,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         defaultNavMode: DEFAULT_APP_PREFERENCES.defaultNavMode,
         highDpi: DEFAULT_APP_PREFERENCES.highDpi,
         viewportBg: DEFAULT_APP_PREFERENCES.viewportBg,
+        defaultMainView: DEFAULT_APP_PREFERENCES.defaultMainView,
+        defaultSub1View: DEFAULT_APP_PREFERENCES.defaultSub1View,
+        defaultSub2View: DEFAULT_APP_PREFERENCES.defaultSub2View,
+        defaultSub3View: DEFAULT_APP_PREFERENCES.defaultSub3View,
       });
     } else if (category === "playback") {
       onUpdatePreferences({
@@ -822,6 +828,88 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(v) => onUpdatePreferences({ highDpi: v })}
                       />
                     </SettingRow>
+                  </div>
+                )}
+
+                {/* デフォルト視点（右上のビューリセットボタンで戻る基準角度） */}
+                {matches("視点 リセット デフォルト 初期 角度 上面 正面 側面 iso カメラ ビュー") && (
+                  <div className="py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[12px] font-medium text-[#e2e8f0]">
+                          デフォルト視点（ビューリセット時の初期角度）
+                        </div>
+                        <div className="text-[10.5px] text-[#8b95a7] mt-0.5">
+                          3Dビュー右上の「視点リセット」ボタンを押したときに戻る基準角度を設定します
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onResetCameraViews}
+                        className="px-2.5 py-1 rounded-md bg-[#0c4a6e]/65 hover:bg-[#0284c7] border border-[#38bdf8]/45 text-[10.5px] font-medium text-[#e0f2fe] flex items-center gap-1 shrink-0 transition-colors"
+                        title="この設定の視点へ今すぐビューをリセットします"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        今すぐ適用
+                      </button>
+                    </div>
+
+                    {/* メインビュー既定視点 */}
+                    <div className="space-y-1">
+                      <div className="text-[10.5px] text-[#94a3b8] font-medium">
+                        メインビュー（1面表示 / 分割時の下段メイン）
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {DEFAULT_VIEW_ANGLE_OPTIONS.map((opt) => {
+                          const active = preferences.defaultMainView === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => onUpdatePreferences({ defaultMainView: opt.value })}
+                              className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                                active
+                                  ? "bg-[#0284c7] border-[#38bdf8] text-white"
+                                  : "bg-[#151821] border-[#2b3140] text-[#94a3b8] hover:text-white hover:border-[#475569]"
+                              }`}
+                              title={opt.label}
+                            >
+                              {opt.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 3面/4面分割時のサブペイン既定視点 */}
+                    <div className="pt-2 border-t border-[#262b38] grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {(
+                        [
+                          ["defaultSub1View", "サブ1（左上）"],
+                          ["defaultSub2View", "サブ2（上中央 / 右上）"],
+                          ["defaultSub3View", "サブ3（4面時 右上）"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <label key={key} className="space-y-1 block">
+                          <span className="text-[10px] text-[#8b95a7] block">{label}</span>
+                          <select
+                            value={preferences[key]}
+                            onChange={(e) =>
+                              onUpdatePreferences({
+                                [key]: e.target.value as DefaultViewAngle,
+                              })
+                            }
+                            className="w-full bg-[#151821] border border-[#2d3342] focus:border-[#38bdf8] rounded-md px-2 py-1 text-[11px] text-[#e2e8f0] focus:outline-none"
+                          >
+                            {DEFAULT_VIEW_ANGLE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
                   </div>
                 )}
               </section>

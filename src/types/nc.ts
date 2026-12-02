@@ -184,6 +184,12 @@ export interface MachineConfig {
   toolCommentRules: ToolCommentRule[];
 }
 
+export interface ProgramMeta {
+  programNumber: string;
+  comment: string;
+  startLine: number;
+}
+
 export interface ParseResult {
   programSegments: PathSegment[];
   compensatedSegments: PathSegment[];
@@ -193,6 +199,7 @@ export interface ParseResult {
   detectedTools: number[];
   detectedDNumbers: number[];
   detectedPrograms: string[];
+  programMetas?: ProgramMeta[];
   extractedToolDiameters: Record<number, number>;
   extractedTools: Record<number, ToolSpec>;
   macroVariables: MacroVariableEntry[];

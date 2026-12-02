@@ -431,7 +431,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
           <button
             onClick={onResetViews}
             className="p-1 rounded hover:bg-[#2f333c] text-[#cccccc] hover:text-white"
-            title="全ビューの角度・位置をデフォルト (ISO / XY / XZ / YZ) へリセット"
+            title="全ビューの角度・位置を設定済みのデフォルト視点へリセット（環境設定で変更可）"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>

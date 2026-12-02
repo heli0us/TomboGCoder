@@ -1,5 +1,40 @@
 export type ViewportBgTheme = "dark_slate" | "deep_navy" | "pitch_black" | "cad_gray";
 
+export type DefaultViewAngle =
+  | "iso"
+  | "top"
+  | "bottom"
+  | "front"
+  | "back"
+  | "right"
+  | "left";
+
+export const DEFAULT_VIEW_ANGLE_OPTIONS: ReadonlyArray<{
+  value: DefaultViewAngle;
+  shortLabel: string;
+  label: string;
+}> = [
+  { value: "iso", shortLabel: "ISO 3D", label: "ISO 等角 (3D)" },
+  { value: "top", shortLabel: "XY 上面", label: "XY 上面 (+Z)" },
+  { value: "bottom", shortLabel: "XY 下面", label: "XY 下面 (-Z)" },
+  { value: "front", shortLabel: "XZ 正面", label: "XZ 正面 (-Y)" },
+  { value: "back", shortLabel: "XZ 背面", label: "XZ 背面 (+Y)" },
+  { value: "right", shortLabel: "YZ 右側面", label: "YZ 右側面 (+X)" },
+  { value: "left", shortLabel: "YZ 左側面", label: "YZ 左側面 (-X)" },
+] as const;
+
+export function isValidDefaultViewAngle(v: unknown): v is DefaultViewAngle {
+  return (
+    v === "iso" ||
+    v === "top" ||
+    v === "bottom" ||
+    v === "front" ||
+    v === "back" ||
+    v === "right" ||
+    v === "left"
+  );
+}
+
 export const FUNCTION_KEYS = [
   "F1",
   "F2",
@@ -115,6 +150,11 @@ export interface AppPreferences {
   defaultNavMode: "pan" | "orbit";
   highDpi: boolean;
   viewportBg: ViewportBgTheme;
+  /** ビューリセット時の既定視点（メイン / サブ1〜3） */
+  defaultMainView: DefaultViewAngle;
+  defaultSub1View: DefaultViewAngle;
+  defaultSub2View: DefaultViewAngle;
+  defaultSub3View: DefaultViewAngle;
 
   // トレース再生・シークバー
   smoothSeekBar: boolean;
@@ -145,6 +185,10 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultNavMode: "pan",
   highDpi: true,
   viewportBg: "dark_slate",
+  defaultMainView: "iso",
+  defaultSub1View: "top",
+  defaultSub2View: "front",
+  defaultSub3View: "right",
 
   smoothSeekBar: true,
 

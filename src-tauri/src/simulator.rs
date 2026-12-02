@@ -3,11 +3,13 @@ use crate::geometry::{resolve_arc, tessellate_arc, EPS};
 use crate::macro_engine::expand_program;
 use crate::models::{
     BoundingBox, CutterCompMode, CycleTimeSummary, Diagnostic, DiagnosticSeverity, MachineConfig,
-    ModalSnapshot, MotionType, ParseResult, PathSegment, Plane, Point3, ToolChangeMode, ToolSpec,
-    ToolSummary,
+    ModalSnapshot, MotionType, ParseResult, PathSegment, Plane, Point3, ProgramMeta,
+    ToolChangeMode, ToolSpec, ToolSummary,
 };
-use crate::parser::{collect_comment_hints, extract_tool_spec_from_comment, NcBlock};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::parser::{
+    collect_comment_hints, extract_tool_spec_from_comment, parse_single_line, NcBlock,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CannedCycle {
@@ -204,10 +206,75 @@ fn guess_tool_shape(comment: &str) -> String {
     }
 }
 
+/// O番号キーの正規化（macro_engine 側と合わせて "O0123" -> "O123" へ統一）
+fn normalize_program_key(prog: &str) -> String {
+    let trimmed = prog.trim();
+    if let Some(rest) = trimmed
+        .strip_prefix('O')
+        .or_else(|| trimmed.strip_prefix('o'))
+    {
+        if let Ok(num) = rest.parse::<u32>() {
+            return format!("O{}", num);
+        }
+    }
+    trimmed.to_ascii_uppercase()
+}
+
+/// 生ソースコードから各 O番号行のコメント (例: `O0123(DRAW.NO.COMMENT)`) と正確な先頭行番号を抽出する
+fn collect_program_metas_from_source(
+    source: &str,
+    optional_block_skip: bool,
+) -> HashMap<String, ProgramMeta> {
+    let mut map: HashMap<String, ProgramMeta> = HashMap::new();
+    let mut pending_comment_for: Option<String> = None;
+
+    for (idx, raw_line) in source.lines().enumerate() {
+        let line_no = idx + 1;
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed == "%" {
+            continue;
+        }
+        let parsed = parse_single_line(line_no, raw_line, optional_block_skip);
+        if parsed.skipped {
+            continue;
+        }
+        if let Some(prog) = parsed.program_number {
+            let key = normalize_program_key(&prog);
+            let inline_comment = parsed.comments.join(" ").trim().to_string();
+            let needs_next_comment = inline_comment.is_empty();
+            map.entry(key.clone()).or_insert(ProgramMeta {
+                program_number: key.clone(),
+                comment: inline_comment,
+                start_line: line_no,
+            });
+            pending_comment_for = if needs_next_comment { Some(key) } else { None };
+            continue;
+        }
+
+        // O番号行に同行コメントが無かった場合、直後の単独コメント行をプログラムコメントとして補完
+        if let Some(target_prog) = pending_comment_for.take() {
+            if parsed.words.is_empty() && !parsed.comments.is_empty() {
+                let next_comment = parsed.comments.join(" ").trim().to_string();
+                if !next_comment.is_empty() {
+                    if let Some(meta) = map.get_mut(&target_prog) {
+                        if meta.comment.is_empty() {
+                            meta.comment = next_comment;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    map
+}
+
 /// NCソースコードを解析し、プログラムパス・工具径補正パス・サイクルタイム・診断を返す
 pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>) -> ParseResult {
     let line_count = source.lines().count();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    let source_program_metas =
+        collect_program_metas_from_source(source, config.optional_block_skip);
 
     // サブプログラム (M98/M99) およびカスタムマクロB (変数・式・制御構文・G65) を展開
     let expanded = expand_program(
@@ -275,7 +342,9 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
 
     let mut detected_tools: BTreeSet<u32> = BTreeSet::new();
     let mut detected_d_numbers: BTreeSet<u32> = BTreeSet::new();
-    let mut detected_programs: BTreeSet<String> = BTreeSet::new();
+    let mut detected_programs: Vec<String> = Vec::new();
+    let mut detected_programs_set: HashSet<String> = HashSet::new();
+    let mut block_program_first_line: HashMap<String, usize> = HashMap::new();
 
     for block in &blocks {
         if block.skipped {
@@ -283,7 +352,12 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
         }
         if let Some(prog) = &block.program_number {
             state.program_number = prog.clone();
-            detected_programs.insert(prog.clone());
+            if detected_programs_set.insert(prog.clone()) {
+                detected_programs.push(prog.clone());
+            }
+            block_program_first_line
+                .entry(prog.clone())
+                .or_insert(block.line_number);
         }
         if block.words.is_empty() {
             // 単独コメント行に工具名（例: `(ST8-60L-H11-50T)`）が書かれている場合も動的反映
@@ -339,8 +413,28 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
     let bounding_box = compute_bounding_box(&program_segments, &compensated_segments);
 
     if detected_programs.is_empty() {
-        detected_programs.insert("MAIN".to_string());
+        detected_programs.push("MAIN".to_string());
     }
+
+    let program_metas: Vec<ProgramMeta> = detected_programs
+        .iter()
+        .map(|prog| {
+            let key = normalize_program_key(prog);
+            if let Some(meta) = source_program_metas.get(&key) {
+                ProgramMeta {
+                    program_number: prog.clone(),
+                    comment: meta.comment.clone(),
+                    start_line: meta.start_line,
+                }
+            } else {
+                ProgramMeta {
+                    program_number: prog.clone(),
+                    comment: String::new(),
+                    start_line: *block_program_first_line.get(prog).unwrap_or(&1),
+                }
+            }
+        })
+        .collect();
 
     ParseResult {
         program_segments,
@@ -350,7 +444,8 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
         cycle_time,
         detected_tools: detected_tools.into_iter().collect(),
         detected_d_numbers: detected_d_numbers.into_iter().collect(),
-        detected_programs: detected_programs.into_iter().collect(),
+        detected_programs,
+        program_metas,
         extracted_tool_diameters: extracted_d_only,
         extracted_tools,
         macro_variables: expanded.variables,
