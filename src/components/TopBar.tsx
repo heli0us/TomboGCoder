@@ -7,7 +7,9 @@ import {
   ChevronRight,
   Code2,
   Copy,
+  CornerDownRight,
   Cpu,
+  FileText,
   Minus,
   PanelBottom,
   PanelLeft,
@@ -19,7 +21,14 @@ import {
   X,
 } from "lucide-react";
 import { isTauriRuntime } from "../services/ncApi";
-import type { CameraPreset, DisplayOptions, MachineProfile, ReplaceBatch } from "../types/nc";
+import type {
+  CameraPreset,
+  DisplayOptions,
+  MachineProfile,
+  NcSnippet,
+  ReplaceBatch,
+} from "../types/nc";
+import { DEFAULT_TOP_BAR_WIDGETS, type TopBarRightWidgets } from "../types/preferences";
 import type { EditorSelectionInfo } from "./NcEditor";
 
 export interface RecentFileEntry {
@@ -68,10 +77,13 @@ interface TopBarProps {
   onEditSearch: () => void;
   onEditSelectAll: () => void;
   onInsertExternalFile: () => void;
-  onOpenEditToolsPanel: () => void;
+  onOpenEditToolsPanel: (subTab?: "replace" | "snippet") => void;
   replaceBatches: ReplaceBatch[];
   onRunReplaceBatch: (batch: ReplaceBatch, selectionOnly: boolean) => void;
+  snippets: NcSnippet[];
+  onInsertSnippet: (snippet: NcSnippet) => void;
   editorSelection?: EditorSelectionInfo;
+  topBarWidgets?: TopBarRightWidgets;
   csawExtensionEnabled?: boolean;
   onOpenCsawGenerator: () => void;
   // 表示系
@@ -144,7 +156,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenEditToolsPanel,
   replaceBatches,
   onRunReplaceBatch,
+  snippets,
+  onInsertSnippet,
   editorSelection,
+  topBarWidgets = DEFAULT_TOP_BAR_WIDGETS,
   csawExtensionEnabled = true,
   onOpenCsawGenerator,
   onToggleSidebar,
@@ -175,19 +190,33 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [recentSubOpen, setRecentSubOpen] = useState(false);
   const [machineMenuOpen, setMachineMenuOpen] = useState(false);
   const [replaceMenuOpen, setReplaceMenuOpen] = useState(false);
+  const [snippetMenuOpen, setSnippetMenuOpen] = useState(false);
   const [replaceScope, setReplaceScope] = useState<"all" | "selection">("all");
   const [replaceQuery, setReplaceQuery] = useState("");
+  const [snippetQuery, setSnippetQuery] = useState("");
   const [isMaximized, setIsMaximized] = useState(false);
 
   const menuBarRef = useRef<HTMLDivElement | null>(null);
   const machineMenuRef = useRef<HTMLDivElement | null>(null);
   const replaceMenuRef = useRef<HTMLDivElement | null>(null);
+  const snippetMenuRef = useRef<HTMLDivElement | null>(null);
 
   const filteredReplaceBatches = useMemo(() => {
     const q = replaceQuery.trim().toLowerCase();
     if (!q) return replaceBatches;
     return replaceBatches.filter((b) => b.name.toLowerCase().includes(q));
   }, [replaceBatches, replaceQuery]);
+
+  const filteredSnippets = useMemo(() => {
+    const q = snippetQuery.trim().toLowerCase();
+    if (!q) return snippets;
+    return snippets.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        s.body.toLowerCase().includes(q),
+    );
+  }, [snippets, snippetQuery]);
   const hasEditorSelection = (editorSelection?.selectedChars ?? 0) > 0;
 
   const mod = isMac ? "⌘" : "Ctrl+";
@@ -227,7 +256,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   // メニュー外クリック / Esc キーで閉じる
   useEffect(() => {
-    if (!openMenu && !machineMenuOpen && !replaceMenuOpen) return;
+    if (!openMenu && !machineMenuOpen && !replaceMenuOpen && !snippetMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (menuBarRef.current && !menuBarRef.current.contains(target)) {
@@ -240,6 +269,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       if (replaceMenuRef.current && !replaceMenuRef.current.contains(target)) {
         setReplaceMenuOpen(false);
       }
+      if (snippetMenuRef.current && !snippetMenuRef.current.contains(target)) {
+        setSnippetMenuOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -247,6 +279,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         setRecentSubOpen(false);
         setMachineMenuOpen(false);
         setReplaceMenuOpen(false);
+        setSnippetMenuOpen(false);
       }
     };
     window.addEventListener("mousedown", onDown);
@@ -255,13 +288,14 @@ export const TopBar: React.FC<TopBarProps> = ({
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [openMenu, machineMenuOpen, replaceMenuOpen]);
+  }, [openMenu, machineMenuOpen, replaceMenuOpen, snippetMenuOpen]);
 
   const closeMenus = () => {
     setOpenMenu(null);
     setRecentSubOpen(false);
     setMachineMenuOpen(false);
     setReplaceMenuOpen(false);
+    setSnippetMenuOpen(false);
   };
 
   const runAction = (fn: () => void) => {
@@ -338,6 +372,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <button
                   onClick={() => {
                     setMachineMenuOpen(false);
+                    setReplaceMenuOpen(false);
+                    setSnippetMenuOpen(false);
                     setRecentSubOpen(false);
                     setOpenMenu(active ? null : key);
                   }}
@@ -790,25 +826,28 @@ export const TopBar: React.FC<TopBarProps> = ({
               <span>v{availableUpdateVersion} 更新</span>
             </button>
           )}
-          <button
-            onClick={onToggleWatchExternal}
-            disabled={!filePath}
-            className={`px-1.5 py-0.5 rounded border flex items-center gap-1 transition-colors ${
-              filePath && watchExternal
-                ? "bg-[#14532d]/45 border-[#22c55e]/60 text-[#86efac]"
-                : "bg-[#222224] border-[#323234] text-[#787878]"
-            } disabled:opacity-40`}
-            title={
-              filePath
-                ? "外部エディタでファイル保存時に自動リロード（クリックでON/OFF）"
-                : "ローカルファイルを開くと外部変更の自動監視が有効になります"
-            }
-          >
-            <Radio className="w-3 h-3" />
-            <span className="hidden xl:inline">自動監視</span>
-          </button>
+          {topBarWidgets.showWatchExternal && (
+            <button
+              onClick={onToggleWatchExternal}
+              disabled={!filePath}
+              className={`px-1.5 py-0.5 rounded border flex items-center gap-1 transition-colors ${
+                filePath && watchExternal
+                  ? "bg-[#14532d]/45 border-[#22c55e]/60 text-[#86efac]"
+                  : "bg-[#222224] border-[#323234] text-[#787878]"
+              } disabled:opacity-40`}
+              title={
+                filePath
+                  ? "外部エディタでファイル保存時に自動リロード（クリックでON/OFF）"
+                  : "ローカルファイルを開くと外部変更の自動監視が有効になります"
+              }
+            >
+              <Radio className="w-3 h-3" />
+              <span className="hidden xl:inline">自動監視</span>
+            </button>
+          )}
 
           {/* 置換バッチ クイック一発実行ドロップダウン */}
+          {topBarWidgets.showReplaceQuick && (
           <div ref={replaceMenuRef} className="relative">
             <button
               disabled={!hasDocument}
@@ -816,6 +855,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 setOpenMenu(null);
                 setRecentSubOpen(false);
                 setMachineMenuOpen(false);
+                setSnippetMenuOpen(false);
                 setReplaceQuery("");
                 setReplaceMenuOpen((v) => !v);
               }}
@@ -947,25 +987,131 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <button
                     onClick={() => {
                       setReplaceMenuOpen(false);
-                      onOpenEditToolsPanel();
+                      onOpenEditToolsPanel("replace");
                     }}
                     className="w-full text-left px-2 py-1.5 rounded hover:bg-[#2a2d2e] text-[#9cdcfe] flex items-center gap-1.5 text-[11px]"
                   >
                     <Settings className="w-3.5 h-3.5" />
-                    置換ルール・定型文を編集...
+                    置換ルールを編集...
                   </button>
                 </div>
               </div>
             )}
           </div>
+          )}
+
+          {/* 定型文 クイック挿入ドロップダウン */}
+          {topBarWidgets.showSnippetQuick && (
+            <div ref={snippetMenuRef} className="relative">
+              <button
+                disabled={!hasDocument}
+                onClick={() => {
+                  setOpenMenu(null);
+                  setRecentSubOpen(false);
+                  setMachineMenuOpen(false);
+                  setReplaceMenuOpen(false);
+                  setSnippetQuery("");
+                  setSnippetMenuOpen((v) => !v);
+                }}
+                className={`px-2 py-0.5 rounded border flex items-center gap-1.5 transition-colors disabled:opacity-40 ${
+                  snippetMenuOpen
+                    ? "bg-[#094771] border-[#0078d4] text-white"
+                    : "bg-[#222224] border-[#323234] hover:border-[#4b5263] text-[#d4d4d4] hover:text-white"
+                }`}
+                title="クリックして定型文（スニペット）を現在カーソル位置へワンクリック挿入 (Ctrl+Z で戻せます)"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                <span className="font-medium">定型文</span>
+                <ChevronDown className="w-3 h-3 opacity-75 shrink-0" />
+              </button>
+
+              {snippetMenuOpen && (
+                <div className="absolute right-0 top-full mt-1 z-50 w-72 bg-[#252526] border border-[#3c3c3c] rounded-md shadow-2xl py-1 text-xs">
+                  <div className="px-2.5 py-1.5 border-b border-[#323233] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8e95a2]">
+                        定型文をカーソルへ挿入
+                      </span>
+                      <span className="text-[10px] font-mono text-[#788296]">
+                        {snippets.length}件
+                      </span>
+                    </div>
+                    {snippets.length > 5 && (
+                      <input
+                        type="text"
+                        value={snippetQuery}
+                        onChange={(e) => setSnippetQuery(e.target.value)}
+                        placeholder="定型文・分類を絞り込み..."
+                        autoFocus
+                        className="w-full bg-[#181818] border border-[#3c3c3c] focus:border-[#0078d4] rounded px-2 py-1 text-[11px] text-white focus:outline-none"
+                      />
+                    )}
+                  </div>
+
+                  <div className="max-h-64 overflow-y-auto py-0.5">
+                    {filteredSnippets.length === 0 ? (
+                      <div className="px-3 py-3 text-center text-[11px] text-[#787878]">
+                        該当する定型文がありません
+                      </div>
+                    ) : (
+                      filteredSnippets.map((snip) => {
+                        const firstLine = snip.body.split(/\r?\n/).find((l) => l.trim()) ?? "";
+                        return (
+                          <button
+                            key={snip.id}
+                            onClick={() => {
+                              setSnippetMenuOpen(false);
+                              onInsertSnippet(snip);
+                            }}
+                            className="w-full text-left px-2.5 py-1.5 hover:bg-[#094771]/70 text-[#d4d4d4] hover:text-white transition-colors space-y-0.5"
+                            title={`${snip.name} をカーソル位置へ挿入\n---\n${snip.body}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                <CornerDownRight className="w-3 h-3 text-[#38bdf8] shrink-0" />
+                                <span className="font-medium truncate">{snip.name}</span>
+                              </div>
+                              <span className="px-1.5 py-0 rounded bg-[#1e1e1e] border border-[#323236] text-[9.5px] text-[#9cdcfe] shrink-0">
+                                {snip.category}
+                              </span>
+                            </div>
+                            {firstLine && (
+                              <div className="pl-[18px] font-mono text-[10px] text-[#8e95a2] truncate">
+                                {firstLine}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div className="border-t border-[#323233] pt-1 mt-0.5 px-1">
+                    <button
+                      onClick={() => {
+                        setSnippetMenuOpen(false);
+                        onOpenEditToolsPanel("snippet");
+                      }}
+                      className="w-full text-left px-2 py-1.5 rounded hover:bg-[#2a2d2e] text-[#9cdcfe] flex items-center gap-1.5 text-[11px]"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                      定型文を編集...
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* マシンプロファイル クイック切替ドロップダウン */}
+          {topBarWidgets.showMachineSelector && (
           <div ref={machineMenuRef} className="relative">
             <button
               onClick={() => {
                 setOpenMenu(null);
                 setRecentSubOpen(false);
                 setReplaceMenuOpen(false);
+                setSnippetMenuOpen(false);
                 setMachineMenuOpen((v) => !v);
               }}
               className={`px-2 py-0.5 rounded border flex items-center gap-1.5 transition-colors max-w-[210px] ${
@@ -1040,8 +1186,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
             )}
           </div>
+          )}
 
           {/* レイアウト切替3連ボタン */}
+          {topBarWidgets.showLayoutToggles && (
           <div className="flex items-center gap-0.5 bg-[#222224] border border-[#323234] rounded p-0.5">
             <button
               onClick={onToggleSidebar}
@@ -1077,6 +1225,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <PanelBottom className="w-3.5 h-3.5" />
             </button>
           </div>
+          )}
         </div>
 
         {/* Windows / Linux 専用：ネイティブ風 最小化・最大化/元に戻す・閉じるボタン */}

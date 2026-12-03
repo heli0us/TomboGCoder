@@ -301,6 +301,96 @@ export function computeProgramStats(result: ParseResult | null): Map<string, Pro
 }
 
 /**
+ * 指定 O番号を「のみ（単独表示）」にした際、一緒に表示対象へ含める O番号セットを返す。
+ * 親（メイン）O番号であれば、M98/G65 で呼び出しているサブプロ群も自動的に含める。
+ */
+export function getProgramSoloKeepSet(
+  targetProg: string,
+  programSubCalls?: Record<string, string[]>,
+): Set<string> {
+  const keep = new Set<string>([targetProg]);
+  const subs = programSubCalls?.[targetProg];
+  if (Array.isArray(subs)) {
+    for (const s of subs) keep.add(s);
+  }
+  return keep;
+}
+
+/** 指定 O番号を「のみ」選択した際に設定すべき hiddenPrograms 配列を返す */
+export function getProgramSoloHiddenList(
+  detectedPrograms: string[],
+  targetProg: string,
+  programSubCalls?: Record<string, string[]>,
+): string[] {
+  const keep = getProgramSoloKeepSet(targetProg, programSubCalls);
+  return detectedPrograms.filter((p) => !keep.has(p));
+}
+
+/** 現在の hiddenPrograms が指定 O番号の「のみ」状態と一致しているかを判定する */
+export function isProgramSoloActive(
+  detectedPrograms: string[],
+  hiddenPrograms: string[],
+  targetProg: string,
+  programSubCalls?: Record<string, string[]>,
+): boolean {
+  if (detectedPrograms.length <= 1) return false;
+  const expectedHidden = getProgramSoloHiddenList(detectedPrograms, targetProg, programSubCalls);
+  if (expectedHidden.length === 0) return false;
+  const hiddenSet = new Set(hiddenPrograms);
+  const actualHidden = detectedPrograms.filter((p) => hiddenSet.has(p));
+  if (actualHidden.length !== expectedHidden.length) return false;
+  return expectedHidden.every((p) => hiddenSet.has(p));
+}
+
+/** 各サブプロ O番号を呼び出している親メイン O番号集合マップを構築する */
+export function buildSubCallersMap(
+  programSubCalls?: Record<string, string[]>,
+): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  if (!programSubCalls) return map;
+  for (const [caller, subs] of Object.entries(programSubCalls)) {
+    if (!Array.isArray(subs)) continue;
+    for (const sub of subs) {
+      let set = map.get(sub);
+      if (!set) {
+        set = new Set<string>();
+        map.set(sub, set);
+      }
+      set.add(caller);
+    }
+  }
+  return map;
+}
+
+/**
+ * プログラムフィルタによるセグメント非表示判定。
+ * - 自身の programNumber が非表示なら必ず除外
+ * - サブプロ由来セグメントで呼び出し元メインが非表示の場合、
+ *   「同じサブプロを呼んでいる別の表示中メイン」が存在するときは非表示メイン分を混入させない。
+ *   逆に呼び出し元メインがすべて非表示（＝サブプロ単体の「のみ」確認中）なら表示する。
+ */
+export function isSegmentHiddenByPrograms(
+  seg: PathSegment,
+  hiddenSet: ReadonlySet<string>,
+  subCallersMap: Map<string, Set<string>>,
+): boolean {
+  if (hiddenSet.size === 0) return false;
+  if (hiddenSet.has(seg.programNumber)) return true;
+  const caller = seg.callerProgramNumber;
+  if (caller && caller !== seg.programNumber && hiddenSet.has(caller)) {
+    const callers = subCallersMap.get(seg.programNumber);
+    if (callers) {
+      for (const c of callers) {
+        if (!hiddenSet.has(c)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * hiddenPrograms で除外されていない O番号だけを対象に、
  * 累積時間・サイクルタイム・工具サマリー・バウンディングボックスを再集計した ParseResult を生成する。
  */
@@ -312,12 +402,13 @@ export function buildFilteredParseResult(
   if (hiddenPrograms.length === 0) return full;
 
   const hiddenSet = new Set(hiddenPrograms);
+  const subCallersMap = buildSubCallersMap(full.programSubCalls);
 
   // 1. プログラムパスを絞り込み、累積時間を0から再積算
   let progCum = 0;
   const programSegments: PathSegment[] = [];
   for (const seg of full.programSegments) {
-    if (hiddenSet.has(seg.programNumber)) continue;
+    if (isSegmentHiddenByPrograms(seg, hiddenSet, subCallersMap)) continue;
     progCum += seg.durationSec;
     programSegments.push({ ...seg, cumulativeTimeSec: progCum });
   }
@@ -353,7 +444,7 @@ export function buildFilteredParseResult(
   let bbValid = false;
 
   for (const seg of full.compensatedSegments) {
-    if (hiddenSet.has(seg.programNumber)) continue;
+    if (isSegmentHiddenByPrograms(seg, hiddenSet, subCallersMap)) continue;
     compCum += seg.durationSec;
     const copy: PathSegment = { ...seg, cumulativeTimeSec: compCum };
     compensatedSegments.push(copy);

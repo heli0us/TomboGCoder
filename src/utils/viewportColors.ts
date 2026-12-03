@@ -78,7 +78,7 @@ export function getToolOutlineOpacity(colorByTool: boolean): number {
 /**
  * 3. 通常ホバー＆トレース選択ハイライトのカラー定義
  * - 対象パス中心は純白でどのパス色・背景でも最高視認性
- * - 円弧ホバー時は 外径(シアン) / 内径(ローズピンク) で寒暖コントラスト＋通常工具外径の紫と完全分離
+ * - 円弧ホバー時は 外径(シアン) / 内径(オレンジ) で寒暖コントラスト＋通常工具外径の紫と完全分離
  * - 円弧中心は通常ホバー・計測スナップ共通でブライトイエローに統一
  */
 export const HOVER_COLORS = {
@@ -91,9 +91,9 @@ export const HOVER_COLORS = {
   arcOuter: "#38bdf8",
   arcOuterNum: 0x38bdf8,
   arcOuterText: "#7dd3fc",
-  arcInner: "#f472b6",
-  arcInnerNum: 0xf472b6,
-  arcInnerText: "#f9a8d4",
+  arcInner: "#fb923c",
+  arcInnerNum: 0xfb923c,
+  arcInnerText: "#fdba74",
   arcCenter: "#facc15",
   arcCenterNum: 0xfacc15,
   arcGuide: "#fde047",
@@ -104,9 +104,9 @@ export const HOVER_COLORS = {
 } as const;
 
 /**
- * 4. 計測モードのカラー定義（オレンジ系テーマ＋4種スナップ色の完全色相分離）
- * - 計測ホバー中の対象軌道はペールオレンジ (#fed7aa) として早送り赤との衝突を解消
- * - 3D スナップ点・ホバーガイド点・カーソルバッジ枠・ラベル色すべてで同一色を参照
+ * 4. 計測モードのカラー定義（オレンジ系テーマ＋CAD標準スナップ4種［形＋固定色］）
+ * - 計測ボタン・チェーン線・パス上スナップ・主役数値＝オレンジ統一
+ * - 端点(□白) / 中点(△ライム緑) / 円弧中心(⊕黄) / パス上(○オレンジ) で色・形ともに一目で識別
  */
 export const MEASURE_COLORS = {
   chain: "#f97316",
@@ -119,12 +119,12 @@ export const MEASURE_COLORS = {
   committedArcOverlay: "#fb923c",
   committedArcOverlayNum: 0xfb923c,
   labelLengthTag: "#fb923c",
-  labelLengthValue: "#fef08a",
+  labelLengthValue: "#f8fafc",
   snap: {
     endpoint: { hex: "#f8fafc", num: 0xf8fafc, textHex: "#f8fafc" },
-    midpoint: { hex: "#22d3ee", num: 0x22d3ee, textHex: "#67e8f9" },
+    midpoint: { hex: "#4ade80", num: 0x4ade80, textHex: "#86efac" },
     center: { hex: "#facc15", num: 0xfacc15, textHex: "#fde047" },
-    onpath: { hex: "#f472b6", num: 0xf472b6, textHex: "#f9a8d4" },
+    onpath: { hex: "#fb923c", num: 0xfb923c, textHex: "#fdba74" },
   } satisfies Record<SnapKindColorKey, { hex: string; num: number; textHex: string }>,
 } as const;
 
@@ -153,6 +153,6 @@ export const TOOL_SHAPE_COLORS: Record<ToolShape, number> = {
   endmill: 0x38bdf8,
   ball: 0x4ade80,
   drill: 0xfbbf24,
-  chamfer: 0xf472b6,
+  chamfer: 0xfb923c,
   tap: 0xc084fc,
 };

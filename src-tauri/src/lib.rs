@@ -767,12 +767,23 @@ G40 G01 X0. Y20.
             .collect();
         assert!(errors.is_empty(), "FUNUC.nc 解析エラー: {:?}", errors);
 
-        // 工具 T1〜T8、径補正 D1〜D3、全O番号が検出されること
+        // 工具 T1〜T8、径補正 D1〜D3、メイン O1000 とサブプロ O2000〜O3000 が検出され、
+        // 呼び出し関係 program_sub_calls["O1000"] にもサブプロが紐づくこと
         assert_eq!(res.detected_tools, vec![1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(res.detected_d_numbers, vec![1, 2, 3]);
         assert!(res.detected_programs.contains(&"O1000".to_string()));
         assert!(res.detected_programs.contains(&"O2000".to_string()));
         assert!(res.detected_programs.contains(&"O3000".to_string()));
+        let o1000_subs = res
+            .program_sub_calls
+            .get("O1000")
+            .expect("O1000 のサブプロ呼び出し関係が記録されていること");
+        assert!(o1000_subs.contains(&"O2000".to_string()));
+        assert!(o1000_subs.contains(&"O3000".to_string()));
+        assert!(res
+            .compensated_segments
+            .iter()
+            .all(|s| s.caller_program_number == "O1000"));
         assert!(res.compensated_segments.len() > 300);
         assert!(
             res.bounding_box.min.x >= -150.0 && res.bounding_box.max.x <= 150.0,
@@ -807,6 +818,67 @@ M30
         assert_eq!(res.detected_programs, vec!["O1".to_string(), "O2".to_string()]);
         assert!(res.compensated_segments.iter().any(|s| s.program_number == "O1"));
         assert!(res.compensated_segments.iter().any(|s| s.program_number == "O2"));
+    }
+
+    #[test]
+    fn test_subprogram_inherits_caller_main_program_number() {
+        // 複数の独立メインプログラムが共通サブプロ O9000 を M98 呼び出しする場合、
+        // それぞれのサブプロ展開セグメントは呼び出し元のメイン O 番号に紐づくこと
+        let nc = r#"%
+O1001
+G90 G00 X0. Y0. Z10.
+M98 P9000
+M30
+O1002
+G90 G00 X100. Y0. Z10.
+M98 P9000
+M30
+O9000
+G91 G01 Z-5. F200.
+X20.
+Z5.
+G90
+M99
+%"#;
+        let cfg = MachineConfig::default();
+        let res = simulator::simulate_nc(nc, &cfg, None);
+        assert_eq!(
+            res.detected_programs,
+            vec![
+                "O1001".to_string(),
+                "O9000".to_string(),
+                "O1002".to_string()
+            ],
+            "メイン O1001/O1002 とサブプロ O9000 のすべてがリストに出ること"
+        );
+        assert_eq!(
+            res.program_sub_calls.get("O1001"),
+            Some(&vec!["O9000".to_string()])
+        );
+        assert_eq!(
+            res.program_sub_calls.get("O1002"),
+            Some(&vec!["O9000".to_string()])
+        );
+        let o1001_sub_cuts = res
+            .program_segments
+            .iter()
+            .filter(|s| {
+                s.program_number == "O9000"
+                    && s.caller_program_number == "O1001"
+                    && s.motion_type == MotionType::Linear
+            })
+            .count();
+        let o1002_sub_cuts = res
+            .program_segments
+            .iter()
+            .filter(|s| {
+                s.program_number == "O9000"
+                    && s.caller_program_number == "O1002"
+                    && s.motion_type == MotionType::Linear
+            })
+            .count();
+        assert_eq!(o1001_sub_cuts, 3, "O1001 由来のサブプロ切削3セグメントが識別できること");
+        assert_eq!(o1002_sub_cuts, 3, "O1002 由来のサブプロ切削3セグメントが識別できること");
     }
 
     #[test]

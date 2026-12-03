@@ -1,4 +1,154 @@
+import type { SimReplaceRule } from "./nc";
+
 export type ViewportBgTheme = "dark_slate" | "deep_navy" | "pitch_black" | "cad_gray";
+
+/** タイトルバー右上のクイック操作ウィジェット表示設定 */
+export interface TopBarRightWidgets {
+  /** 外部ファイル変更の自動監視トグル */
+  showWatchExternal: boolean;
+  /** 置換バッチ クイック一発実行ドロップダウン */
+  showReplaceQuick: boolean;
+  /** 定型文 クイック挿入ドロップダウン */
+  showSnippetQuick: boolean;
+  /** マシンプロファイル クイック切替ドロップダウン */
+  showMachineSelector: boolean;
+  /** 画面レイアウト3連トグル（サイドバー / エディタ / 下部パネル） */
+  showLayoutToggles: boolean;
+}
+
+export const DEFAULT_TOP_BAR_WIDGETS: TopBarRightWidgets = {
+  showWatchExternal: true,
+  showReplaceQuick: true,
+  showSnippetQuick: true,
+  showMachineSelector: true,
+  showLayoutToggles: true,
+};
+
+export const TOP_BAR_WIDGET_ITEMS: ReadonlyArray<{
+  key: keyof TopBarRightWidgets;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: "showWatchExternal",
+    label: "外部変更の自動監視トグル",
+    description: "外部エディタや CAM で保存された際の自動リロード ON/OFF ボタン",
+  },
+  {
+    key: "showReplaceQuick",
+    label: "置換（クイック一発実行）",
+    description: "登録済みの置換ルールセットを最短クリックで実行するドロップダウン",
+  },
+  {
+    key: "showSnippetQuick",
+    label: "定型文（クイック挿入）",
+    description: "登録済みの定型文（スニペット）を最短クリックでカーソルへ挿入するドロップダウン",
+  },
+  {
+    key: "showMachineSelector",
+    label: "マシン切替セレクタ",
+    description: "使用マシン（工具マガジン・早送り・ATC）を切り替えるドロップダウン",
+  },
+  {
+    key: "showLayoutToggles",
+    label: "パネルレイアウト 3連ボタン",
+    description: "左サイドバー・NCエディタ・下部パネルの表示切替ボタン",
+  },
+];
+
+/** エディタ既定のフォールバック等幅フォントスタック */
+export const DEFAULT_EDITOR_FONT_STACK =
+  '"JetBrains Mono", "SF Mono", Menlo, Consolas, "Courier New", monospace';
+
+export interface EditorFontPreset {
+  id: string;
+  label: string;
+  /** 保存値（空文字はシステム標準等幅スタック） */
+  value: string;
+  hint: string;
+}
+
+export const EDITOR_FONT_PRESETS: ReadonlyArray<EditorFontPreset> = [
+  {
+    id: "system_mono",
+    label: "システム標準等幅 (既定)",
+    value: "",
+    hint: "JetBrains Mono / SF Mono / Menlo / Consolas",
+  },
+  {
+    id: "sf_mono",
+    label: "SF Mono (macOS モダン等幅)",
+    value: '"SF Mono", ui-monospace, Menlo, monospace',
+    hint: "Apple 標準のシャープな等幅フォント",
+  },
+  {
+    id: "menlo",
+    label: "Menlo (macOS 定番等幅)",
+    value: 'Menlo, Consolas, monospace',
+    hint: "記号・括弧がはっきり見える定番等幅",
+  },
+  {
+    id: "monaco",
+    label: "Monaco (macOS クラシック等幅)",
+    value: 'Monaco, Consolas, monospace',
+    hint: "0 の斜線が見分けやすいクラシック等幅",
+  },
+  {
+    id: "courier_new",
+    label: "Courier New (タイプライター等幅)",
+    value: '"Courier New", Courier, monospace',
+    hint: "セリフ付きで文字の識別性が高い等幅",
+  },
+  {
+    id: "biz_ud_gothic",
+    label: "BIZ UDゴシック (現場・0/O判別◎)",
+    value: '"BIZ UDGothic", "BIZ UDゴシック", "Hiragino Kaku Gothic ProN", Consolas, monospace',
+    hint: "数字の 0 と英字 O が見分けやすい UD フォント",
+  },
+  {
+    id: "consolas",
+    label: "Consolas (Windows 標準等幅)",
+    value: 'Consolas, "Cascadia Mono", Menlo, monospace',
+    hint: "Windows 標準の読みやすいプログラミング等幅",
+  },
+  {
+    id: "cascadia_mono",
+    label: "Cascadia Mono",
+    value: '"Cascadia Mono", Consolas, Menlo, monospace',
+    hint: "Windows Terminal 標準のモダン等幅フォント",
+  },
+  {
+    id: "jetbrains_mono",
+    label: "JetBrains Mono",
+    value: '"JetBrains Mono", "SF Mono", Consolas, monospace',
+    hint: "IDE 向けの縦長で見やすい等幅フォント",
+  },
+  {
+    id: "hiragino_sans",
+    label: "ヒラギノ角ゴ / 游ゴシック (ゴシック体)",
+    value: '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif',
+    hint: "日本語コメントが読みやすいゴシック体",
+  },
+  {
+    id: "ms_gothic",
+    label: "MS ゴシック (クラシック現場風)",
+    value: '"MS Gothic", "ＭＳ ゴシック", Osaka-Mono, monospace',
+    hint: "MIFES や従来の NC エディタに近い定番等幅",
+  },
+];
+
+/** 保存された editorFontFamily 文字列を CSS font-family 値へ解決する */
+export function resolveEditorFontFamily(fontFamily: string | undefined): string {
+  const trimmed = (fontFamily ?? "").trim();
+  if (!trimmed) return DEFAULT_EDITOR_FONT_STACK;
+  if (trimmed.includes(",") || /\bmonospace\b/i.test(trimmed)) {
+    return trimmed;
+  }
+  const quoted = /[\s"]/.test(trimmed)
+    ? `"${trimmed.replace(/"/g, "")}"`
+    : trimmed;
+  return `${quoted}, ${DEFAULT_EDITOR_FONT_STACK}`;
+}
 
 export type DefaultViewAngle =
   | "iso"
@@ -160,12 +310,19 @@ export interface AppPreferences {
   smoothSeekBar: boolean;
 
   // NC エディタ・ファイル
+  editorFontFamily: string;
   editorWordWrap: boolean;
   editorFollowTrace: boolean;
   /** エディタの行クリックと 3D ビューのシークバーを連動リンクする */
   editorLinkSeekBar: boolean;
   defaultEncoding: "UTF-8" | "Shift-JIS";
   defaultWatchExternal: boolean;
+
+  // シミュレーション専用グローバル置換（マシン設定に左右されず常時適用）
+  globalSimReplaceRules: SimReplaceRule[];
+
+  // タイトルバー右上の表示項目カスタマイズ
+  topBarWidgets: TopBarRightWidgets;
 
   // 一般・システム・拡張機能
   autoCheckUpdate: boolean;
@@ -194,11 +351,15 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
 
   smoothSeekBar: true,
 
+  editorFontFamily: "",
   editorWordWrap: false,
   editorFollowTrace: true,
   editorLinkSeekBar: true,
   defaultEncoding: "UTF-8",
   defaultWatchExternal: true,
+
+  globalSimReplaceRules: [],
+  topBarWidgets: { ...DEFAULT_TOP_BAR_WIDGETS },
 
   autoCheckUpdate: true,
   singleInstance: true,

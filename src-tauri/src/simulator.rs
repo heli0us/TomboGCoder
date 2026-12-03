@@ -78,6 +78,7 @@ struct SimState {
     feed_rate: f64,
     spindle_speed: f64,
     program_number: String,
+    caller_program_number: String,
     /// 固定サイクル状態
     canned: CannedCycle,
     canned_retract_initial: bool, // true=G98, false=G99
@@ -120,6 +121,7 @@ impl SimState {
             feed_rate: 0.0,
             spindle_speed: 0.0,
             program_number: "MAIN".to_string(),
+            caller_program_number: "MAIN".to_string(),
             canned: CannedCycle::None,
             canned_retract_initial: true,
             canned_initial_z: start_pos.z,
@@ -359,6 +361,10 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
         }
         if let Some(prog) = &block.program_number {
             state.program_number = prog.clone();
+            state.caller_program_number = block
+                .caller_program_number
+                .clone()
+                .unwrap_or_else(|| prog.clone());
             if detected_programs_set.insert(prog.clone()) {
                 detected_programs.push(prog.clone());
             }
@@ -512,6 +518,7 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
         detected_h_numbers: detected_h_numbers.into_iter().collect(),
         detected_d_numbers: detected_d_numbers.into_iter().collect(),
         detected_programs,
+        program_sub_calls: expanded.program_sub_calls,
         program_metas,
         extracted_tool_diameters: extracted_d_only,
         extracted_tools,
@@ -823,6 +830,7 @@ fn execute_block(
             d_number: state.d_number,
             h_number: state.h_number,
             program_number: state.program_number.clone(),
+            caller_program_number: state.caller_program_number.clone(),
             feed_rate: state.feed_rate,
             spindle_speed: state.spindle_speed,
             length_mm: 0.0,
@@ -882,6 +890,7 @@ fn execute_block(
             d_number: state.d_number,
             h_number: state.h_number,
             program_number: state.program_number.clone(),
+            caller_program_number: state.caller_program_number.clone(),
             feed_rate: state.feed_rate,
             spindle_speed: state.spindle_speed,
             length_mm: 0.0,
@@ -957,6 +966,7 @@ fn execute_block(
                 d_number: state.d_number,
                 h_number: state.h_number,
                 program_number: state.program_number.clone(),
+            caller_program_number: state.caller_program_number.clone(),
                 feed_rate: state.feed_rate,
                 spindle_speed: state.spindle_speed,
                 length_mm: 0.0,
@@ -1172,6 +1182,7 @@ fn execute_block(
                         d_number: state.d_number,
                         h_number: state.h_number,
                         program_number: state.program_number.clone(),
+            caller_program_number: state.caller_program_number.clone(),
                         feed_rate: state.feed_rate,
                         spindle_speed: state.spindle_speed,
                         length_mm: len,
@@ -1278,6 +1289,7 @@ fn push_linear_segment(
         d_number: state.d_number,
         h_number: state.h_number,
         program_number: state.program_number.clone(),
+        caller_program_number: state.caller_program_number.clone(),
         feed_rate: state.feed_rate,
         spindle_speed: state.spindle_speed,
         length_mm: len,
@@ -1443,6 +1455,7 @@ fn expand_canned_cycle(
             d_number: state.d_number,
             h_number: state.h_number,
             program_number: state.program_number.clone(),
+            caller_program_number: state.caller_program_number.clone(),
             feed_rate: state.feed_rate,
             spindle_speed: state.spindle_speed,
             length_mm: 0.0,

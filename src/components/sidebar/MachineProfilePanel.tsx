@@ -1,9 +1,13 @@
 import React, { useState } from "react";
 import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CopyPlus,
   Download,
   FolderDown,
   FolderPlus,
+  Globe,
   Plus,
   RotateCcw,
   Sparkles,
@@ -36,6 +40,18 @@ interface MachineProfilePanelProps {
   onExportActiveProfile: () => void;
   onExportAllProfiles: () => void;
   onImportProfiles: () => void;
+  globalSimRuleCount?: number;
+  onOpenGlobalSimSettings?: () => void;
+}
+
+function validateSimRegex(pattern: string, useRegex: boolean): string | null {
+  if (!useRegex || !pattern) return null;
+  try {
+    new RegExp(pattern, "gi");
+    return null;
+  } catch (err) {
+    return String(err);
+  }
 }
 
 export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
@@ -50,6 +66,8 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
   onExportActiveProfile,
   onExportAllProfiles,
   onImportProfiles,
+  globalSimRuleCount = 0,
+  onOpenGlobalSimSettings,
 }) => {
   const [subTab, setSubTab] = useState<"t" | "d" | "spec" | "sim">("t");
   const [newMachineName, setNewMachineName] = useState("");
@@ -125,6 +143,14 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
       ...config,
       simReplaceRules: simRules.filter((r) => r.id !== id),
     });
+  };
+
+  const handleMoveSimRule = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= simRules.length || fromIdx === toIdx) return;
+    const next = [...simRules];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    onUpdateActiveConfig({ ...config, simReplaceRules: next });
   };
 
   const setToolSpec = (tNum: number, patch: Partial<ToolSpec>) => {
@@ -927,19 +953,45 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
             元のNCファイルは書き換えず、3D解析・シミュレーション時のみ内部で特殊Gコードを置換します（例：<code className="text-[#9cdcfe]">G91X650.Y-99.5</code> → <code className="text-[#4ade80]">G91X0.Y0.</code>）。
           </div>
 
+          {onOpenGlobalSimSettings && (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md bg-[#0c4a6e]/25 border border-[#38bdf8]/35 text-[10.5px]">
+              <div className="flex items-center gap-1.5 min-w-0 text-[#cbd5e1]">
+                <Globe className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                <span className="truncate">
+                  全マシン共通ルール：
+                  <strong className="font-mono text-[#7dd3fc] ml-1">
+                    {globalSimRuleCount}件有効
+                  </strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenGlobalSimSettings}
+                className="px-1.5 py-0.5 rounded bg-[#0c4a6e]/70 hover:bg-[#0284c7] text-[#e0f2fe] text-[10px] shrink-0 transition-colors"
+                title="環境設定のグローバル Sim 置換タブを開く"
+              >
+                設定を開く
+              </button>
+            </div>
+          )}
+
           {simRules.length === 0 ? (
             <p className="text-[11px] text-[#787878] px-1">
-              登録されたシミュレーション置換ルールはありません
+              このマシン固有のシミュレーション置換ルールはありません
             </p>
           ) : (
             <div className="space-y-1.5">
-              {simRules.map((rule) => (
+              {simRules.map((rule, idx) => {
+                const regexErr = validateSimRegex(rule.pattern, rule.useRegex);
+                return (
                 <div
                   key={rule.id}
                   className={`p-2 rounded-md border space-y-1.5 ${
-                    rule.enabled
-                      ? "bg-[#1e1e1e] border-[#0078d4]/60"
-                      : "bg-[#19191b] border-[#2a2a2d] opacity-60"
+                    regexErr
+                      ? "bg-[#3a1616]/50 border-[#ef4444]"
+                      : rule.enabled
+                        ? "bg-[#1e1e1e] border-[#0078d4]/60"
+                        : "bg-[#19191b] border-[#2a2a2d] opacity-60"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -956,12 +1008,34 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
                         {rule.name}
                       </span>
                     </label>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {simRules.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveSimRule(idx, idx - 1)}
+                            className="p-0.5 rounded text-[#788296] hover:text-white hover:bg-[#2d2d30] disabled:opacity-25 disabled:hover:bg-transparent"
+                            title="適用順を1つ上へ"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === simRules.length - 1}
+                            onClick={() => handleMoveSimRule(idx, idx + 1)}
+                            className="p-0.5 rounded text-[#788296] hover:text-white hover:bg-[#2d2d30] disabled:opacity-25 disabled:hover:bg-transparent"
+                            title="適用順を1つ下へ"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
                       <button
                         onClick={() =>
                           handleUpdateSimRule(rule.id, { useRegex: !rule.useRegex })
                         }
-                        className={`px-1 py-0 rounded text-[9.5px] font-mono border ${
+                        className={`ml-0.5 px-1 py-0 rounded text-[9.5px] font-mono border ${
                           rule.useRegex
                             ? "bg-[#094771] border-[#0078d4] text-[#7dd3fc]"
                             : "bg-[#252526] border-[#3c3c3c] text-[#787878]"
@@ -972,7 +1046,7 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
                       </button>
                       <button
                         onClick={() => handleDeleteSimRule(rule.id)}
-                        className="text-[#8e95a2] hover:text-[#f87171]"
+                        className="p-0.5 text-[#8e95a2] hover:text-[#f87171]"
                         title="ルールを削除"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -999,8 +1073,15 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
                       className="w-full bg-[#252526] border border-[#3c3c3c] rounded px-1.5 py-0.5 text-[#86efac]"
                     />
                   </div>
+                  {regexErr && (
+                    <div className="text-[10px] text-[#fca5a5] flex items-center gap-1">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{regexErr}</span>
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

@@ -140,6 +140,9 @@ pub struct PathSegment {
     pub d_number: u32,
     pub h_number: u32,
     pub program_number: String,
+    /// 最上位の呼び出し元メイン O 番号（メイン自身の行は program_number と同値）
+    #[serde(default)]
+    pub caller_program_number: String,
     pub feed_rate: f64,
     pub spindle_speed: f64,
     pub length_mm: f64,
@@ -487,6 +490,9 @@ pub struct ParseResult {
     pub detected_h_numbers: Vec<u32>,
     pub detected_d_numbers: Vec<u32>,
     pub detected_programs: Vec<String>,
+    /// 各 O番号ごとに M98/G65 で呼び出したサブプログラム O番号一覧（ネスト含む・出現順）
+    #[serde(default)]
+    pub program_sub_calls: HashMap<String, Vec<String>>,
     /// 各 O番号ごとのコメント・先頭行番号（ソース出現順）
     pub program_metas: Vec<ProgramMeta>,
     /// D番号のコメント抽出値（(D=1 OFFSET=2.7) -> D1=5.4）

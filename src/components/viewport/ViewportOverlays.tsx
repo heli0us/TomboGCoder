@@ -359,7 +359,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
                 ? "bg-[#ea580c] text-white font-medium shadow-sm"
                 : "text-[#cccccc] hover:bg-[#2f333c]"
             }`}
-            title="連続チェーン計測 (M で切替 / クリックで連続追加 / Backspaceで1点戻す / Escで終了)"
+            title="連続チェーン計測 (M で切替 / クリックで連続追加 / Backspaceで1点戻す / Escで選択解除→再Escで終了)"
           >
             <Ruler className="w-3.5 h-3.5 shrink-0" />
             {!isCompactToolbar && <span>計測</span>}
@@ -372,7 +372,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
               }
               className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
                 displayOptions.snapToolOutline
-                  ? "bg-[#a78bfa]/25 text-[#ddd6fe] ring-1 ring-[#a78bfa]/50"
+                  ? "bg-[#ea580c]/30 text-[#fed7aa] ring-1 ring-[#fb923c]/60"
                   : "text-[#8e95a2] hover:text-[#e2e8f0] hover:bg-[#2f333c]"
               }`}
               title="工具外径（外周輪郭線）への計測スナップを ON/OFF"

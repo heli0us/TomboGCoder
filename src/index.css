@@ -49,7 +49,7 @@ body,
 .cm-editor {
   height: 100%;
   background-color: #1f1f1f !important;
-  font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  font-family: var(--nc-editor-font-family, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Courier New", monospace) !important;
   font-size: var(--nc-editor-font-size, 13px);
   line-height: 1.55;
 }
@@ -58,6 +58,12 @@ body,
 }
 .cm-scroller {
   overflow: auto;
+  font-family: var(--nc-editor-font-family, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Courier New", monospace) !important;
+}
+.cm-content,
+.cm-line,
+.cm-gutters {
+  font-family: inherit !important;
 }
 .cm-gutters {
   background-color: #1f1f1f !important;

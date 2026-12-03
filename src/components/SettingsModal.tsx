@@ -1,19 +1,29 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowDown,
   ArrowDownToLine,
+  ArrowUp,
   Box,
   Check,
+  Database,
   Disc3,
+  Download,
   FileCode2,
   Keyboard,
+  LayoutGrid,
   Link2,
   PlayCircle,
+  Plus,
+  Replace,
   RotateCcw,
   Search,
   Settings,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Type,
+  Upload,
   X,
 } from "lucide-react";
 import pkg from "../../package.json";
@@ -26,22 +36,33 @@ import {
   isTauriRuntime,
   setSingleInstanceEnabled,
 } from "../services/ncApi";
-import type { DisplayOptions } from "../types/nc";
+import type { DisplayOptions, SimReplaceRule } from "../types/nc";
 import {
   type AppPreferences,
   DEFAULT_APP_PREFERENCES,
   DEFAULT_FUNCTION_KEY_MAP,
+  DEFAULT_TOP_BAR_WIDGETS,
   DEFAULT_VIEW_ANGLE_OPTIONS,
   type DefaultViewAngle,
+  EDITOR_FONT_PRESETS,
   FUNCTION_KEYS,
   FUNCTION_KEY_ACTION_OPTIONS,
   type FunctionKey,
   type FunctionKeyAction,
+  TOP_BAR_WIDGET_ITEMS,
+  type TopBarRightWidgets,
   VIEWPORT_BG_PRESETS,
   VIEWPORT_FEEL_PRESETS,
+  resolveEditorFontFamily,
 } from "../types/preferences";
 
-export type SettingsCategory = "viewport" | "playback" | "editor" | "shortcuts" | "general";
+export type SettingsCategory =
+  | "viewport"
+  | "playback"
+  | "editor"
+  | "sim_replace"
+  | "shortcuts"
+  | "general";
 
 interface SettingsModalProps {
   open: boolean;
@@ -65,6 +86,8 @@ interface SettingsModalProps {
   onCheckForUpdates: () => void;
   onOpenShortcuts: () => void;
   onOpenCsawGenerator: () => void;
+  onExportAllSettings: () => void;
+  onImportAllSettings: () => void;
   onClose: () => void;
 }
 
@@ -78,9 +101,10 @@ const CATEGORIES: ReadonlyArray<{
 }> = [
   { id: "viewport", label: "3D ビューポート", desc: "慣性・感度・背景", icon: Box },
   { id: "playback", label: "再生・シークバー", desc: "速度・補間・工具", icon: PlayCircle },
-  { id: "editor", label: "エディタ・ファイル", desc: "文字・折り返し・保存", icon: FileCode2 },
+  { id: "editor", label: "エディタ・ファイル", desc: "フォント・折り返し", icon: FileCode2 },
+  { id: "sim_replace", label: "グローバルSim置換", desc: "全マシン共通の解析置換", icon: Replace },
   { id: "shortcuts", label: "ファンクションキー", desc: "F1〜F12 割り当て", icon: Keyboard },
-  { id: "general", label: "一般・データ管理", desc: "複数起動・関連付け", icon: SlidersHorizontal },
+  { id: "general", label: "一般・データ管理", desc: "右上表示・一括移行", icon: SlidersHorizontal },
 ];
 
 // dampingFactor (小さいほど強慣性) ⇔ UI 表示用 0..100% (大きいほど強慣性) 変換
@@ -249,11 +273,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCheckForUpdates,
   onOpenShortcuts,
   onOpenCsawGenerator,
+  onExportAllSettings,
+  onImportAllSettings,
   onClose,
 }) => {
   const [category, setCategory] = useState<SettingsCategory>(initialCategory);
   const [query, setQuery] = useState("");
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+
+  // グローバル Sim 置換ルール新規追加フォーム
+  const [newGSimName, setNewGSimName] = useState("");
+  const [newGSimPattern, setNewGSimPattern] = useState("");
+  const [newGSimReplacement, setNewGSimReplacement] = useState("");
+  const [newGSimRegex, setNewGSimRegex] = useState(false);
 
   // ファイル関連付け状態（モーダルを開いたときに現在の登録状況をOSから取得）
   const [assocStatus, setAssocStatus] = useState<FileAssociationStatus | null>(null);
@@ -263,6 +295,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     null,
   );
   const [singleInstanceNotice, setSingleInstanceNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setCategory(initialCategory);
+    setQuery("");
+  }, [open, initialCategory]);
 
   useEffect(() => {
     if (!open || !isTauriRuntime()) return;
@@ -315,6 +353,66 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         [fk]: action,
       },
     });
+  };
+
+  const handleToggleTopBarWidget = (key: keyof TopBarRightWidgets, checked: boolean) => {
+    onUpdatePreferences({
+      topBarWidgets: {
+        ...preferences.topBarWidgets,
+        [key]: checked,
+      },
+    });
+  };
+
+  const globalSimRules = preferences.globalSimReplaceRules ?? [];
+
+  const handleAddGlobalSimRule = () => {
+    const pattern = newGSimPattern;
+    if (!pattern.trim()) return;
+    const rule: SimReplaceRule = {
+      id: `gsim-${Date.now()}`,
+      name: newGSimName.trim() || `${pattern} → ${newGSimReplacement || "(除去)"}`,
+      pattern,
+      replacement: newGSimReplacement,
+      useRegex: newGSimRegex,
+      enabled: true,
+    };
+    onUpdatePreferences({
+      globalSimReplaceRules: [...globalSimRules, rule],
+    });
+    setNewGSimName("");
+    setNewGSimPattern("");
+    setNewGSimReplacement("");
+  };
+
+  const handleUpdateGlobalSimRule = (id: string, patch: Partial<SimReplaceRule>) => {
+    onUpdatePreferences({
+      globalSimReplaceRules: globalSimRules.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    });
+  };
+
+  const handleDeleteGlobalSimRule = (id: string) => {
+    onUpdatePreferences({
+      globalSimReplaceRules: globalSimRules.filter((r) => r.id !== id),
+    });
+  };
+
+  const handleMoveGlobalSimRule = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= globalSimRules.length || fromIdx === toIdx) return;
+    const next = [...globalSimRules];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    onUpdatePreferences({ globalSimReplaceRules: next });
+  };
+
+  const validateSimRegex = (pattern: string, useRegex: boolean): string | null => {
+    if (!useRegex || !pattern) return null;
+    try {
+      new RegExp(pattern, "gi");
+      return null;
+    } catch (err) {
+      return String(err);
+    }
   };
 
   const toggleExtSelection = (ext: string) => {
@@ -415,6 +513,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onChangePlaybackSpeed(30);
     } else if (category === "editor") {
       onUpdatePreferences({
+        editorFontFamily: DEFAULT_APP_PREFERENCES.editorFontFamily,
         editorWordWrap: DEFAULT_APP_PREFERENCES.editorWordWrap,
         editorFollowTrace: DEFAULT_APP_PREFERENCES.editorFollowTrace,
         editorLinkSeekBar: DEFAULT_APP_PREFERENCES.editorLinkSeekBar,
@@ -422,12 +521,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         defaultWatchExternal: DEFAULT_APP_PREFERENCES.defaultWatchExternal,
       });
       onChangeEditorFontSize(13);
+    } else if (category === "sim_replace") {
+      onUpdatePreferences({
+        globalSimReplaceRules: [],
+      });
     } else if (category === "shortcuts") {
       onUpdatePreferences({
         functionKeys: { ...DEFAULT_FUNCTION_KEY_MAP },
       });
     } else {
       onUpdatePreferences({
+        topBarWidgets: { ...DEFAULT_TOP_BAR_WIDGETS },
         autoCheckUpdate: DEFAULT_APP_PREFERENCES.autoCheckUpdate,
         singleInstance: DEFAULT_APP_PREFERENCES.singleInstance,
       });
@@ -495,7 +599,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             {/* カテゴリリスト */}
-            <nav className="flex flex-col gap-1 mt-1">
+            <nav className="flex flex-col gap-1 mt-1 flex-1 min-h-0 overflow-y-auto pr-0.5">
               {CATEGORIES.map((item) => {
                 const Icon = item.icon;
                 const active = !normalizedQuery && category === item.id;
@@ -1012,7 +1116,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   NC エディタ・ファイル
                 </h3>
 
-                {matches("文字 サイズ フォント エディタ 大きさ") && (
+                {matches("文字 サイズ フォント 書体 ファミリー エディタ 大きさ 等幅") && (
                   <div className="space-y-2">
                     <SliderRow
                       title="エディタ文字サイズ"
@@ -1028,15 +1132,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onReset={() => onChangeEditorFontSize(13)}
                       onChange={onChangeEditorFontSize}
                     />
-                    <div className="px-3 py-2 rounded-lg bg-[#14171f] border border-[#2a2f3d] font-mono overflow-hidden">
-                      <div className="text-[9.5px] text-[#64748b] mb-1 font-sans">
-                        プレビュー ({editorFontSize}px)
+
+                    {/* エディタフォント設定 */}
+                    <div className="py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[12px] font-medium text-[#e2e8f0] flex items-center gap-1.5">
+                            <Type className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                            <span>エディタフォント</span>
+                          </div>
+                          <div className="text-[10.5px] text-[#8b95a7] mt-0.5">
+                            プリセット選択、またはPCにインストール済みの任意フォント名を指定できます
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!preferences.editorFontFamily}
+                          onClick={() => onUpdatePreferences({ editorFontFamily: "" })}
+                          title="標準等幅フォントへ戻す"
+                          className={`p-1 rounded shrink-0 transition-colors ${
+                            preferences.editorFontFamily
+                              ? "text-[#94a3b8] hover:text-white hover:bg-[#2b3140]"
+                              : "text-[#3f4656] cursor-default"
+                          }`}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
                       </div>
-                      <div style={{ fontSize: `${editorFontSize}px`, lineHeight: 1.55 }}>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <label className="space-y-1 block">
+                          <span className="text-[10px] text-[#8b95a7] block">おすすめプリセット</span>
+                          <select
+                            value={
+                              EDITOR_FONT_PRESETS.some(
+                                (p) => p.value === preferences.editorFontFamily,
+                              )
+                                ? preferences.editorFontFamily
+                                : "__custom__"
+                            }
+                            onChange={(e) => {
+                              if (e.target.value !== "__custom__") {
+                                onUpdatePreferences({ editorFontFamily: e.target.value });
+                              }
+                            }}
+                            className="w-full bg-[#14171f] border border-[#2d3342] focus:border-[#38bdf8] rounded-md px-2 py-1.5 text-[11px] text-[#e2e8f0] focus:outline-none"
+                          >
+                            {EDITOR_FONT_PRESETS.map((preset) => (
+                              <option key={preset.id} value={preset.value}>
+                                {preset.label}
+                              </option>
+                            ))}
+                            {!EDITOR_FONT_PRESETS.some(
+                              (p) => p.value === preferences.editorFontFamily,
+                            ) && <option value="__custom__">カスタム指定</option>}
+                          </select>
+                        </label>
+
+                        <label className="space-y-1 block">
+                          <span className="text-[10px] text-[#8b95a7] block">
+                            フォント名カスタム指定（空欄で既定）
+                          </span>
+                          <input
+                            type="text"
+                            value={preferences.editorFontFamily}
+                            onChange={(e) =>
+                              onUpdatePreferences({ editorFontFamily: e.target.value })
+                            }
+                            placeholder='例: "BIZ UDGothic", Consolas, monospace'
+                            className="w-full bg-[#14171f] border border-[#2d3342] focus:border-[#38bdf8] rounded-md px-2 py-1.5 font-mono text-[11px] text-[#e2e8f0] placeholder:text-[#5b6475] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-2 rounded-lg bg-[#14171f] border border-[#2a2f3d] overflow-hidden">
+                      <div className="text-[9.5px] text-[#64748b] mb-1 font-sans flex items-center justify-between gap-2">
+                        <span>プレビュー ({editorFontSize}px)</span>
+                        <span className="font-mono truncate max-w-[340px] text-[#788296]">
+                          {preferences.editorFontFamily.trim() || "システム標準等幅"}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: `${editorFontSize}px`,
+                          fontFamily: resolveEditorFontFamily(preferences.editorFontFamily),
+                          lineHeight: 1.55,
+                        }}
+                      >
                         <div>
                           <span className="text-[#c586c0]">T01</span>{" "}
                           <span className="text-[#dcdcaa]">M06</span>{" "}
-                          <span className="text-[#6a9955]">(EM10-4F FINISH)</span>
+                          <span className="text-[#6a9955]">(EM10-4F FINISH 0O1Il)</span>
                         </div>
                         <div>
                           <span className="text-[#569cd6]">G54 G00</span>{" "}
@@ -1117,6 +1304,215 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(v) => onUpdatePreferences({ defaultWatchExternal: v })}
                       />
                     </SettingRow>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* ==================== 3.5. グローバル Sim 置換 ==================== */}
+            {showSection("sim_replace") && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[12px] font-semibold text-[#7dd3fc] flex items-center gap-1.5">
+                    <Replace className="w-3.5 h-3.5" />
+                    グローバル Sim 置換（全マシン共通・解析専用）
+                  </h3>
+                  <span className="text-[10.5px] font-mono text-[#788296]">
+                    有効 {globalSimRules.filter((r) => r.enabled && r.pattern).length} /{" "}
+                    {globalSimRules.length} 件
+                  </span>
+                </div>
+
+                {matches("グローバル sim シミュレート シミュレーション 置換 特殊 gコード 共通 解析") && (
+                  <div className="space-y-3">
+                    <div className="px-3 py-2 rounded-lg bg-[#0c4a6e]/25 border border-[#38bdf8]/35 text-[11px] text-[#cbd5e1] leading-relaxed">
+                      マシンプロファイルを切り替えても常に適用される<strong className="text-white">シミュレーション専用</strong>の置換ルールです。元の NC ファイルやエディタ本文は一切書き換えず、3D 解析・外部サブプロ展開時のみ内部で変換します。
+                      <div className="text-[10px] text-[#94a3b8] mt-1">
+                        適用順：<strong>① グローバル Sim 置換（上から順）</strong> → ② 選択中マシンの Sim 置換
+                      </div>
+                    </div>
+
+                    {globalSimRules.length === 0 ? (
+                      <div className="py-5 px-3 rounded-lg bg-[#1d2029]/60 border border-dashed border-[#2f3545] text-center text-[11px] text-[#788296]">
+                        グローバル Sim 置換ルールはまだ登録されていません（下のフォームから追加できます）
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {globalSimRules.map((rule, idx) => {
+                          const regexErr = validateSimRegex(rule.pattern, rule.useRegex);
+                          return (
+                            <div
+                              key={rule.id}
+                              className={`p-2.5 rounded-lg border space-y-2 transition-colors ${
+                                regexErr
+                                  ? "bg-[#3a1616]/50 border-[#ef4444]"
+                                  : rule.enabled
+                                    ? "bg-[#1d2029]/85 border-[#2f3a4f]"
+                                    : "bg-[#171921] border-[#252934] opacity-60"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0 flex-1">
+                                  <input
+                                    type="checkbox"
+                                    checked={rule.enabled}
+                                    onChange={(e) =>
+                                      handleUpdateGlobalSimRule(rule.id, {
+                                        enabled: e.target.checked,
+                                      })
+                                    }
+                                    className="accent-[#38bdf8] shrink-0"
+                                  />
+                                  <span className="text-[10px] font-mono text-[#6e7789] shrink-0">
+                                    #{idx + 1}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={rule.name}
+                                    onChange={(e) =>
+                                      handleUpdateGlobalSimRule(rule.id, { name: e.target.value })
+                                    }
+                                    placeholder="ルール名"
+                                    className="flex-1 min-w-0 bg-transparent border-b border-transparent focus:border-[#38bdf8] text-[11.5px] font-medium text-[#e2e8f0] focus:outline-none py-0.5"
+                                  />
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {globalSimRules.length > 1 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={idx === 0}
+                                        onClick={() => handleMoveGlobalSimRule(idx, idx - 1)}
+                                        className="p-1 rounded text-[#788296] hover:text-white hover:bg-[#2a3040] disabled:opacity-25 disabled:hover:bg-transparent"
+                                        title="適用順を1つ上へ"
+                                      >
+                                        <ArrowUp className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={idx === globalSimRules.length - 1}
+                                        onClick={() => handleMoveGlobalSimRule(idx, idx + 1)}
+                                        className="p-1 rounded text-[#788296] hover:text-white hover:bg-[#2a3040] disabled:opacity-25 disabled:hover:bg-transparent"
+                                        title="適用順を1つ下へ"
+                                      >
+                                        <ArrowDown className="w-3 h-3" />
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateGlobalSimRule(rule.id, {
+                                        useRegex: !rule.useRegex,
+                                      })
+                                    }
+                                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] border transition-colors ${
+                                      rule.useRegex
+                                        ? "bg-[#0c4a6e] border-[#38bdf8] text-[#bae6fd]"
+                                        : "bg-[#14171f] border-[#2e3445] text-[#788296] hover:text-white"
+                                    }`}
+                                    title="正規表現モード切替"
+                                  >
+                                    .* 正規表現
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteGlobalSimRule(rule.id)}
+                                    className="p-1 rounded text-[#8e95a2] hover:text-[#f87171] hover:bg-[#2a3040]"
+                                    title="ルールを削除"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px]">
+                                <input
+                                  type="text"
+                                  value={rule.pattern}
+                                  onChange={(e) =>
+                                    handleUpdateGlobalSimRule(rule.id, { pattern: e.target.value })
+                                  }
+                                  placeholder="置換前パターン"
+                                  className="w-full bg-[#14171f] border border-[#2d3342] focus:border-[#38bdf8] rounded px-2 py-1 text-[#fca5a5] focus:outline-none"
+                                />
+                                <input
+                                  type="text"
+                                  value={rule.replacement}
+                                  onChange={(e) =>
+                                    handleUpdateGlobalSimRule(rule.id, {
+                                      replacement: e.target.value,
+                                    })
+                                  }
+                                  placeholder="置換後 (空欄で無視・除去)"
+                                  className="w-full bg-[#14171f] border border-[#2d3342] focus:border-[#38bdf8] rounded px-2 py-1 text-[#86efac] focus:outline-none"
+                                />
+                              </div>
+
+                              {regexErr && (
+                                <div className="text-[10px] text-[#fca5a5] flex items-center gap-1">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">{regexErr}</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* 新規グローバル Sim 置換ルール追加 */}
+                    <div className="p-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] space-y-2">
+                      <div className="text-[11px] font-semibold text-[#9cdcfe]">
+                        新しいグローバル Sim 置換ルールを追加
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="ルール名 (例: 共通パレット退避を無効化)"
+                        value={newGSimName}
+                        onChange={(e) => setNewGSimName(e.target.value)}
+                        className="w-full bg-[#14171f] border border-[#2d3342] focus:border-[#38bdf8] rounded-md px-2.5 py-1.5 text-[11.5px] text-white focus:outline-none"
+                      />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono">
+                        <input
+                          type="text"
+                          placeholder="置換前 (例: G91X650.Y-99.5)"
+                          value={newGSimPattern}
+                          onChange={(e) => setNewGSimPattern(e.target.value)}
+                          className="w-full bg-[#14171f] border border-[#2d3342] focus:border-[#38bdf8] rounded-md px-2.5 py-1.5 text-[11px] text-[#fca5a5] focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          placeholder="置換後 (例: G91X0.Y0. / 空欄で除去)"
+                          value={newGSimReplacement}
+                          onChange={(e) => setNewGSimReplacement(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") handleAddGlobalSimRule();
+                          }}
+                          className="w-full bg-[#14171f] border border-[#2d3342] focus:border-[#38bdf8] rounded-md px-2.5 py-1.5 text-[11px] text-[#86efac] focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-[#cbd5e1]">
+                          <input
+                            type="checkbox"
+                            checked={newGSimRegex}
+                            onChange={(e) => setNewGSimRegex(e.target.checked)}
+                            className="accent-[#38bdf8]"
+                          />
+                          <span>正規表現を使用（大文字小文字無視）</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleAddGlobalSimRule}
+                          disabled={!newGSimPattern.trim()}
+                          className="px-3 py-1 rounded-md bg-[#0284c7] hover:bg-[#0ea5e9] disabled:opacity-40 text-white text-[11px] font-medium flex items-center gap-1 transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          ルールを追加
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </section>
@@ -1203,6 +1599,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   一般・データ管理
                 </h3>
+
+                {/* タイトルバー右上の表示項目カスタマイズ */}
+                {matches(
+                  "右上 タイトルバー ツールバー ヘッダー 表示 置換 定型文 自動監視 マシン レイアウト ボタン カスタマイズ",
+                ) && (
+                  <div className="py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-medium text-[#e2e8f0] flex items-center gap-1.5">
+                          <LayoutGrid className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                          <span>タイトルバー右上の表示項目</span>
+                        </div>
+                        <div className="text-[10.5px] text-[#8b95a7] mt-0.5">
+                          画面右上に配置するクイック操作ボタンの表示 / 非表示を自由に選べます
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdatePreferences({ topBarWidgets: { ...DEFAULT_TOP_BAR_WIDGETS } })
+                        }
+                        className="text-[10.5px] text-[#94a3b8] hover:text-white flex items-center gap-1 shrink-0 transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        全表示
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {TOP_BAR_WIDGET_ITEMS.map((item) => (
+                        <div
+                          key={item.key}
+                          className="flex items-center justify-between gap-3 py-1.5 px-2.5 rounded-md bg-[#14171f]/80 border border-[#262c3b]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11.5px] font-medium text-[#e2e8f0]">
+                              {item.label}
+                            </div>
+                            <div className="text-[10px] text-[#7f8a9d] leading-snug">
+                              {item.description}
+                            </div>
+                          </div>
+                          <ToggleSwitch
+                            checked={preferences.topBarWidgets[item.key]}
+                            onChange={(v) => handleToggleTopBarWidget(item.key, v)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* すべての設定を一括エクスポート・インポート */}
+                {matches(
+                  "一括 バックアップ 移行 エクスポート インポート すべて 全部 設定 マシン 置換 定型文 json",
+                ) && (
+                  <div className="py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#38bdf8]/35 space-y-2.5">
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-medium text-[#e2e8f0] flex items-center gap-1.5">
+                        <Database className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                        <span>すべての設定を一括バックアップ / 復元</span>
+                      </div>
+                      <div className="text-[10.5px] text-[#8b95a7] mt-0.5 leading-relaxed">
+                        アプリ環境設定（フォント・右上表示・Fキー・グローバルSim置換）・全マシンプロファイル・置換ルール・定型文・表示/再生/自動停止設定を 1 つの JSON ファイルにまとめて保存・別 PC へ丸ごと移行できます。
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={onExportAllSettings}
+                        className="px-3 py-2 rounded-lg bg-[#0c4a6e]/55 hover:bg-[#0284c7] border border-[#38bdf8]/50 text-[#e0f2fe] text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#7dd3fc]" />
+                        すべての設定をエクスポート (JSON)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onImportAllSettings}
+                        className="px-3 py-2 rounded-lg bg-[#1e2432] hover:bg-[#2a3347] border border-[#3b4459] text-[#e2e8f0] hover:text-white text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-[#4ade80]" />
+                        バックアップから一括インポート...
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {matches("複数 起動 禁止 二重 単一 インスタンス ウィンドウ") && (
                   <div className="space-y-1.5">
@@ -1441,7 +1923,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     <SettingRow
                       title="アプリ環境設定をすべて初期値へ戻す"
-                      description="3D操作・再生・エディタ設定を初期状態に戻します（※登録済みのマシン設定や置換ルールは保持されます）"
+                      description="3D操作・再生・エディタ・右上表示・Fキー設定を初期状態に戻します（※登録済みのマシン設定・置換ルール・グローバルSim置換は保持されます）"
                     >
                       {confirmResetAll ? (
                         <div className="flex items-center gap-1.5">

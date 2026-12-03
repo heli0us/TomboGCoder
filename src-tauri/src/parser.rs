@@ -15,6 +15,8 @@ pub struct NcBlock {
     pub raw_line: String,
     pub skipped: bool,
     pub program_number: Option<String>,
+    /// サブプロ (M98/G65) 実行時に、最上位の呼び出し元メイン O 番号を保持する
+    pub caller_program_number: Option<String>,
     pub sequence_number: Option<u32>,
     pub words: Vec<NcWord>,
     pub comments: Vec<String>,
@@ -43,6 +45,7 @@ pub fn parse_single_line(line_number: usize, raw: &str, optional_block_skip: boo
         raw_line: raw.to_string(),
         skipped: false,
         program_number: None,
+        caller_program_number: None,
         sequence_number: None,
         words: Vec::new(),
         comments: Vec::new(),

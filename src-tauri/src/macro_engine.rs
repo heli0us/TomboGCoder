@@ -112,6 +112,8 @@ struct WhileFrame {
 pub struct MacroExpandOutput {
     pub blocks: Vec<NcBlock>,
     pub variables: Vec<MacroVariableEntry>,
+    /// 各親 O 番号 → 呼び出したサブプログラム O 番号一覧（ネスト先含む）
+    pub program_sub_calls: HashMap<String, Vec<String>>,
 }
 
 /// ソースコードからサブプログラム(M98/M99)およびカスタムマクロBを展開し、実行順の NcBlock 列を生成する
@@ -146,6 +148,19 @@ pub fn expand_program(
     let mut vars = MacroVars::new();
     let mut out_blocks: Vec<NcBlock> = Vec::new();
     let mut visited_programs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut program_sub_calls: HashMap<String, Vec<String>> = HashMap::new();
+
+    let mut record_sub_call = |callers: &[&str], sub_name: &str| {
+        for &caller in callers {
+            if caller == sub_name {
+                continue;
+            }
+            let entry = program_sub_calls.entry(caller.to_string()).or_default();
+            if !entry.iter().any(|s| s == sub_name) {
+                entry.push(sub_name.to_string());
+            }
+        }
+    };
 
     // メインプログラムを実行し、もし同一ファイル内に一度も呼ばれなかった独立 O番号があれば続けて展開する
     let mut entry_queue: Vec<String> = vec![main_name];
@@ -159,6 +174,9 @@ pub fn expand_program(
 
         let mut call_stack: Vec<CallFrame> = Vec::new();
         let mut while_stack: Vec<WhileFrame> = Vec::new();
+        // サブプログラム (M98/G65) 実行中も表示フィルタ・加工時間集計で
+        // 呼び出し元のトップレベル O 番号と一体として扱えるようルート O 番号を保持する
+        let root_prog = entry_prog.clone();
         let mut cur_prog = entry_prog;
         let mut pc: usize = 0;
 
@@ -228,6 +246,7 @@ pub fn expand_program(
             if code_trimmed.is_empty() {
                 let mut cb = parse_single_line(line_no, &raw_line, optional_block_skip);
                 cb.program_number = Some(cur_prog.clone());
+                cb.caller_program_number = Some(root_prog.clone());
                 out_blocks.push(cb);
                 pc += 1;
                 continue;
@@ -404,13 +423,14 @@ pub fn expand_program(
                 code_trimmed.to_string()
             };
 
-            // 元のコメントと現在実行中 O番号を正確に付与してブロックパース
+            // 元のコメントと現在実行中 O番号・呼び出し元トップレベル O番号を正確に付与してブロックパース
             let parsed_block = {
                 let mut b = parse_single_line(line_no, &expanded_code, optional_block_skip);
                 let orig = parse_single_line(line_no, &raw_line, optional_block_skip);
                 b.raw_line = raw_line.clone();
                 b.comments = orig.comments;
                 b.program_number = Some(cur_prog.clone());
+                b.caller_program_number = Some(root_prog.clone());
                 b
             };
 
@@ -457,6 +477,12 @@ pub fn expand_program(
                             pc += 1;
                         } else {
                             visited_programs.insert(sub_name.clone());
+                            // ルートおよびコールスタック上の全親 O 番号に呼び出し先サブプロを記録
+                            let mut parent_names: Vec<&str> = vec![root_prog.as_str(), cur_prog.as_str()];
+                            for f in &call_stack {
+                                parent_names.push(f.prog_name.as_str());
+                            }
+                            record_sub_call(&parent_names, &sub_name);
                             let args = build_g65_local_args(&parsed_block);
                             vars.push_frame(args);
                             call_stack.push(CallFrame {
@@ -539,6 +565,11 @@ pub fn expand_program(
                             pc += 1;
                         } else {
                             visited_programs.insert(sub_name.clone());
+                            let mut parent_names: Vec<&str> = vec![root_prog.as_str(), cur_prog.as_str()];
+                            for f in &call_stack {
+                                parent_names.push(f.prog_name.as_str());
+                            }
+                            record_sub_call(&parent_names, &sub_name);
                             call_stack.push(CallFrame {
                                 prog_name: cur_prog.clone(),
                                 return_pc: pc + 1,
@@ -642,6 +673,7 @@ pub fn expand_program(
     MacroExpandOutput {
         blocks: out_blocks,
         variables: vars.to_entries(),
+        program_sub_calls,
     }
 }
 

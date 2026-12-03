@@ -33,6 +33,9 @@ interface SidebarProps {
   onExportActiveMachineProfile: () => void;
   onExportAllMachineProfiles: () => void;
   onImportMachineProfiles: () => void;
+  globalSimRuleCount?: number;
+  onOpenGlobalSimSettings?: () => void;
+  editToolsSubTabReq?: { tab: "replace" | "snippet"; seq: number } | null;
   replaceBatches: ReplaceBatch[];
   onUpdateReplaceBatches: (batches: ReplaceBatch[]) => void;
   onRunReplaceBatch: (batch: ReplaceBatch, selectionOnly: boolean) => void;
@@ -89,10 +92,13 @@ export const Sidebar: React.FC<SidebarProps> = (props) => {
             onExportActiveProfile={props.onExportActiveMachineProfile}
             onExportAllProfiles={props.onExportAllMachineProfiles}
             onImportProfiles={props.onImportMachineProfiles}
+            globalSimRuleCount={props.globalSimRuleCount}
+            onOpenGlobalSimSettings={props.onOpenGlobalSimSettings}
           />
         )}
         {props.activeTab === "edit" && (
           <EditToolsPanel
+            requestedSubTab={props.editToolsSubTabReq}
             replaceBatches={props.replaceBatches}
             onUpdateReplaceBatches={props.onUpdateReplaceBatches}
             onRunReplaceBatch={props.onRunReplaceBatch}

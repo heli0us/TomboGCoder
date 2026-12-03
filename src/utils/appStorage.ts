@@ -15,14 +15,17 @@ import {
   type MachineProfile,
   type NcSnippet,
   type ReplaceBatch,
+  type SimReplaceRule,
 } from "../types/nc";
 import { repairReplaceBatches } from "./replaceEngine";
 import {
   type AppPreferences,
   DEFAULT_APP_PREFERENCES,
   DEFAULT_FUNCTION_KEY_MAP,
+  DEFAULT_TOP_BAR_WIDGETS,
   FUNCTION_KEYS,
   type FunctionKeyMap,
+  type TopBarRightWidgets,
   type ViewportBgTheme,
   isValidDefaultViewAngle,
   isValidFunctionKeyAction,
@@ -116,100 +119,157 @@ const clampNum = (v: unknown, min: number, max: number, fallback: number): numbe
 const isViewportBgTheme = (v: unknown): v is ViewportBgTheme =>
   v === "dark_slate" || v === "deep_navy" || v === "pitch_black" || v === "cad_gray";
 
+function normalizeSimReplaceRules(raw: unknown): SimReplaceRule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SimReplaceRule[] = [];
+  raw.forEach((item, idx) => {
+    if (!item || typeof item !== "object") return;
+    const r = item as Partial<SimReplaceRule>;
+    if (typeof r.pattern !== "string") return;
+    out.push({
+      id: typeof r.id === "string" && r.id.trim() ? r.id : `gsim-${Date.now()}-${idx}`,
+      name: typeof r.name === "string" ? r.name : r.pattern,
+      pattern: r.pattern,
+      replacement: typeof r.replacement === "string" ? r.replacement : "",
+      useRegex: Boolean(r.useRegex),
+      enabled: typeof r.enabled === "boolean" ? r.enabled : true,
+    });
+  });
+  return out;
+}
+
+function normalizeTopBarWidgets(raw: unknown): TopBarRightWidgets {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_TOP_BAR_WIDGETS };
+  const w = raw as Partial<TopBarRightWidgets>;
+  return {
+    showWatchExternal:
+      typeof w.showWatchExternal === "boolean"
+        ? w.showWatchExternal
+        : DEFAULT_TOP_BAR_WIDGETS.showWatchExternal,
+    showReplaceQuick:
+      typeof w.showReplaceQuick === "boolean"
+        ? w.showReplaceQuick
+        : DEFAULT_TOP_BAR_WIDGETS.showReplaceQuick,
+    showSnippetQuick:
+      typeof w.showSnippetQuick === "boolean"
+        ? w.showSnippetQuick
+        : DEFAULT_TOP_BAR_WIDGETS.showSnippetQuick,
+    showMachineSelector:
+      typeof w.showMachineSelector === "boolean"
+        ? w.showMachineSelector
+        : DEFAULT_TOP_BAR_WIDGETS.showMachineSelector,
+    showLayoutToggles:
+      typeof w.showLayoutToggles === "boolean"
+        ? w.showLayoutToggles
+        : DEFAULT_TOP_BAR_WIDGETS.showLayoutToggles,
+  };
+}
+
+export function normalizeAppPreferences(raw: Partial<AppPreferences> | null | undefined): AppPreferences {
+  const p = raw && typeof raw === "object" ? raw : {};
+  return {
+    enableCameraInertia:
+      typeof p.enableCameraInertia === "boolean"
+        ? p.enableCameraInertia
+        : DEFAULT_APP_PREFERENCES.enableCameraInertia,
+    cameraDamping: clampNum(p.cameraDamping, 0.03, 0.3, DEFAULT_APP_PREFERENCES.cameraDamping),
+    enableZoomInertia:
+      typeof p.enableZoomInertia === "boolean"
+        ? p.enableZoomInertia
+        : DEFAULT_APP_PREFERENCES.enableZoomInertia,
+    zoomDamping: clampNum(p.zoomDamping, 0.04, 0.3, DEFAULT_APP_PREFERENCES.zoomDamping),
+    zoomSpeed: clampNum(p.zoomSpeed, 0.3, 3.0, DEFAULT_APP_PREFERENCES.zoomSpeed),
+    invertZoom:
+      typeof p.invertZoom === "boolean" ? p.invertZoom : DEFAULT_APP_PREFERENCES.invertZoom,
+    zoomToCursor:
+      typeof p.zoomToCursor === "boolean" ? p.zoomToCursor : DEFAULT_APP_PREFERENCES.zoomToCursor,
+    rotateSpeed: clampNum(p.rotateSpeed, 0.3, 2.5, DEFAULT_APP_PREFERENCES.rotateSpeed),
+    panSpeed: clampNum(p.panSpeed, 0.3, 2.5, DEFAULT_APP_PREFERENCES.panSpeed),
+    defaultNavMode:
+      p.defaultNavMode === "pan" || p.defaultNavMode === "orbit"
+        ? p.defaultNavMode
+        : DEFAULT_APP_PREFERENCES.defaultNavMode,
+    highDpi: typeof p.highDpi === "boolean" ? p.highDpi : DEFAULT_APP_PREFERENCES.highDpi,
+    viewportBg: isViewportBgTheme(p.viewportBg)
+      ? p.viewportBg
+      : DEFAULT_APP_PREFERENCES.viewportBg,
+    defaultMainView: isValidDefaultViewAngle(p.defaultMainView)
+      ? p.defaultMainView
+      : DEFAULT_APP_PREFERENCES.defaultMainView,
+    defaultSub1View: isValidDefaultViewAngle(p.defaultSub1View)
+      ? p.defaultSub1View
+      : DEFAULT_APP_PREFERENCES.defaultSub1View,
+    defaultSub2View: isValidDefaultViewAngle(p.defaultSub2View)
+      ? p.defaultSub2View
+      : DEFAULT_APP_PREFERENCES.defaultSub2View,
+    defaultSub3View: isValidDefaultViewAngle(p.defaultSub3View)
+      ? p.defaultSub3View
+      : DEFAULT_APP_PREFERENCES.defaultSub3View,
+    smoothSeekBar:
+      typeof p.smoothSeekBar === "boolean"
+        ? p.smoothSeekBar
+        : DEFAULT_APP_PREFERENCES.smoothSeekBar,
+    editorFontFamily:
+      typeof p.editorFontFamily === "string"
+        ? p.editorFontFamily
+        : DEFAULT_APP_PREFERENCES.editorFontFamily,
+    editorWordWrap:
+      typeof p.editorWordWrap === "boolean"
+        ? p.editorWordWrap
+        : DEFAULT_APP_PREFERENCES.editorWordWrap,
+    editorFollowTrace:
+      typeof p.editorFollowTrace === "boolean"
+        ? p.editorFollowTrace
+        : DEFAULT_APP_PREFERENCES.editorFollowTrace,
+    editorLinkSeekBar:
+      typeof p.editorLinkSeekBar === "boolean"
+        ? p.editorLinkSeekBar
+        : DEFAULT_APP_PREFERENCES.editorLinkSeekBar,
+    defaultEncoding:
+      p.defaultEncoding === "UTF-8" || p.defaultEncoding === "Shift-JIS"
+        ? p.defaultEncoding
+        : DEFAULT_APP_PREFERENCES.defaultEncoding,
+    defaultWatchExternal:
+      typeof p.defaultWatchExternal === "boolean"
+        ? p.defaultWatchExternal
+        : DEFAULT_APP_PREFERENCES.defaultWatchExternal,
+    globalSimReplaceRules: normalizeSimReplaceRules(p.globalSimReplaceRules),
+    topBarWidgets: normalizeTopBarWidgets(p.topBarWidgets),
+    autoCheckUpdate:
+      typeof p.autoCheckUpdate === "boolean"
+        ? p.autoCheckUpdate
+        : DEFAULT_APP_PREFERENCES.autoCheckUpdate,
+    singleInstance:
+      typeof p.singleInstance === "boolean"
+        ? p.singleInstance
+        : DEFAULT_APP_PREFERENCES.singleInstance,
+    extCsawEnabled:
+      typeof p.extCsawEnabled === "boolean"
+        ? p.extCsawEnabled
+        : DEFAULT_APP_PREFERENCES.extCsawEnabled,
+    functionKeys: (() => {
+      const merged: FunctionKeyMap = { ...DEFAULT_FUNCTION_KEY_MAP };
+      if (p.functionKeys && typeof p.functionKeys === "object") {
+        for (const fk of FUNCTION_KEYS) {
+          const val = p.functionKeys[fk];
+          if (isValidFunctionKeyAction(val)) {
+            merged[fk] = val;
+          }
+        }
+      }
+      return merged;
+    })(),
+  };
+}
+
 export function loadSavedAppPreferences(): AppPreferences {
   try {
     const raw = window.localStorage.getItem(APP_PREFERENCES_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_APP_PREFERENCES };
+    if (!raw) return normalizeAppPreferences(null);
     const p = JSON.parse(raw) as Partial<AppPreferences>;
-    return {
-      enableCameraInertia:
-        typeof p.enableCameraInertia === "boolean"
-          ? p.enableCameraInertia
-          : DEFAULT_APP_PREFERENCES.enableCameraInertia,
-      cameraDamping: clampNum(p.cameraDamping, 0.03, 0.3, DEFAULT_APP_PREFERENCES.cameraDamping),
-      enableZoomInertia:
-        typeof p.enableZoomInertia === "boolean"
-          ? p.enableZoomInertia
-          : DEFAULT_APP_PREFERENCES.enableZoomInertia,
-      zoomDamping: clampNum(p.zoomDamping, 0.04, 0.3, DEFAULT_APP_PREFERENCES.zoomDamping),
-      zoomSpeed: clampNum(p.zoomSpeed, 0.3, 3.0, DEFAULT_APP_PREFERENCES.zoomSpeed),
-      invertZoom:
-        typeof p.invertZoom === "boolean" ? p.invertZoom : DEFAULT_APP_PREFERENCES.invertZoom,
-      zoomToCursor:
-        typeof p.zoomToCursor === "boolean" ? p.zoomToCursor : DEFAULT_APP_PREFERENCES.zoomToCursor,
-      rotateSpeed: clampNum(p.rotateSpeed, 0.3, 2.5, DEFAULT_APP_PREFERENCES.rotateSpeed),
-      panSpeed: clampNum(p.panSpeed, 0.3, 2.5, DEFAULT_APP_PREFERENCES.panSpeed),
-      defaultNavMode:
-        p.defaultNavMode === "pan" || p.defaultNavMode === "orbit"
-          ? p.defaultNavMode
-          : DEFAULT_APP_PREFERENCES.defaultNavMode,
-      highDpi: typeof p.highDpi === "boolean" ? p.highDpi : DEFAULT_APP_PREFERENCES.highDpi,
-      viewportBg: isViewportBgTheme(p.viewportBg)
-        ? p.viewportBg
-        : DEFAULT_APP_PREFERENCES.viewportBg,
-      defaultMainView: isValidDefaultViewAngle(p.defaultMainView)
-        ? p.defaultMainView
-        : DEFAULT_APP_PREFERENCES.defaultMainView,
-      defaultSub1View: isValidDefaultViewAngle(p.defaultSub1View)
-        ? p.defaultSub1View
-        : DEFAULT_APP_PREFERENCES.defaultSub1View,
-      defaultSub2View: isValidDefaultViewAngle(p.defaultSub2View)
-        ? p.defaultSub2View
-        : DEFAULT_APP_PREFERENCES.defaultSub2View,
-      defaultSub3View: isValidDefaultViewAngle(p.defaultSub3View)
-        ? p.defaultSub3View
-        : DEFAULT_APP_PREFERENCES.defaultSub3View,
-      smoothSeekBar:
-        typeof p.smoothSeekBar === "boolean"
-          ? p.smoothSeekBar
-          : DEFAULT_APP_PREFERENCES.smoothSeekBar,
-      editorWordWrap:
-        typeof p.editorWordWrap === "boolean"
-          ? p.editorWordWrap
-          : DEFAULT_APP_PREFERENCES.editorWordWrap,
-      editorFollowTrace:
-        typeof p.editorFollowTrace === "boolean"
-          ? p.editorFollowTrace
-          : DEFAULT_APP_PREFERENCES.editorFollowTrace,
-      editorLinkSeekBar:
-        typeof p.editorLinkSeekBar === "boolean"
-          ? p.editorLinkSeekBar
-          : DEFAULT_APP_PREFERENCES.editorLinkSeekBar,
-      defaultEncoding:
-        p.defaultEncoding === "UTF-8" || p.defaultEncoding === "Shift-JIS"
-          ? p.defaultEncoding
-          : DEFAULT_APP_PREFERENCES.defaultEncoding,
-      defaultWatchExternal:
-        typeof p.defaultWatchExternal === "boolean"
-          ? p.defaultWatchExternal
-          : DEFAULT_APP_PREFERENCES.defaultWatchExternal,
-      autoCheckUpdate:
-        typeof p.autoCheckUpdate === "boolean"
-          ? p.autoCheckUpdate
-          : DEFAULT_APP_PREFERENCES.autoCheckUpdate,
-      singleInstance:
-        typeof p.singleInstance === "boolean"
-          ? p.singleInstance
-          : DEFAULT_APP_PREFERENCES.singleInstance,
-      extCsawEnabled:
-        typeof p.extCsawEnabled === "boolean"
-          ? p.extCsawEnabled
-          : DEFAULT_APP_PREFERENCES.extCsawEnabled,
-      functionKeys: (() => {
-        const merged: FunctionKeyMap = { ...DEFAULT_FUNCTION_KEY_MAP };
-        if (p.functionKeys && typeof p.functionKeys === "object") {
-          for (const fk of FUNCTION_KEYS) {
-            const val = p.functionKeys[fk];
-            if (isValidFunctionKeyAction(val)) {
-              merged[fk] = val;
-            }
-          }
-        }
-        return merged;
-      })(),
-    };
+    return normalizeAppPreferences(p);
   } catch {
-    return { ...DEFAULT_APP_PREFERENCES };
+    return normalizeAppPreferences(null);
   }
 }
 
@@ -482,4 +542,219 @@ export function parseImportedMachineProfiles(rawText: string): MachineProfile[] 
     throw new Error("有効なマシン設定データが見つかりませんでした。");
   }
   return result;
+}
+
+/** すべての設定（アプリ設定・マシン設定・置換ルール・定型文・表示/再生/ブレイク設定）の一括バックアップ構造 */
+export interface AllSettingsBundle {
+  schema: "tombo-gcoder-all-settings";
+  version: 1;
+  exportedAt: string;
+  appVersion: string;
+  appPreferences: AppPreferences;
+  machineProfiles: MachineProfile[];
+  activeMachineId: string;
+  displayOptions: DisplayOptions;
+  replaceBatches: ReplaceBatch[];
+  snippets: NcSnippet[];
+  autoBreak: AutoBreakConfig;
+  editorFontSize: number;
+  playbackSpeed: number;
+  skipToolChangeTime: boolean;
+  uiLayout?: SavedUiLayout;
+}
+
+export interface ParsedAllSettingsBundle {
+  appPreferences?: AppPreferences;
+  machineProfiles?: MachineProfile[];
+  activeMachineId?: string;
+  displayOptions?: DisplayOptions;
+  replaceBatches?: ReplaceBatch[];
+  snippets?: NcSnippet[];
+  autoBreak?: AutoBreakConfig;
+  editorFontSize?: number;
+  playbackSpeed?: number;
+  skipToolChangeTime?: boolean;
+  uiLayout?: SavedUiLayout;
+}
+
+export function normalizeDisplayOptions(raw: Partial<DisplayOptions> | null | undefined): DisplayOptions {
+  const p = raw && typeof raw === "object" ? raw : {};
+  return {
+    ...DEFAULT_DISPLAY_OPTIONS,
+    showRapid: typeof p.showRapid === "boolean" ? p.showRapid : DEFAULT_DISPLAY_OPTIONS.showRapid,
+    showProgramPath:
+      typeof p.showProgramPath === "boolean"
+        ? p.showProgramPath
+        : DEFAULT_DISPLAY_OPTIONS.showProgramPath,
+    showCompensatedPath:
+      typeof p.showCompensatedPath === "boolean"
+        ? p.showCompensatedPath
+        : DEFAULT_DISPLAY_OPTIONS.showCompensatedPath,
+    showToolModel:
+      typeof p.showToolModel === "boolean" ? p.showToolModel : DEFAULT_DISPLAY_OPTIONS.showToolModel,
+    showToolWidthFill:
+      typeof p.showToolWidthFill === "boolean"
+        ? p.showToolWidthFill
+        : DEFAULT_DISPLAY_OPTIONS.showToolWidthFill,
+    snapToolOutline:
+      typeof p.snapToolOutline === "boolean"
+        ? p.snapToolOutline
+        : DEFAULT_DISPLAY_OPTIONS.snapToolOutline,
+    showGrid: typeof p.showGrid === "boolean" ? p.showGrid : DEFAULT_DISPLAY_OPTIONS.showGrid,
+    showBoundingBox:
+      typeof p.showBoundingBox === "boolean"
+        ? p.showBoundingBox
+        : DEFAULT_DISPLAY_OPTIONS.showBoundingBox,
+    colorByTool:
+      typeof p.colorByTool === "boolean" ? p.colorByTool : DEFAULT_DISPLAY_OPTIONS.colorByTool,
+    traceClipFuture:
+      typeof p.traceClipFuture === "boolean"
+        ? p.traceClipFuture
+        : DEFAULT_DISPLAY_OPTIONS.traceClipFuture,
+    viewLayout:
+      p.viewLayout === "single" || p.viewLayout === "triple" || p.viewLayout === "quad"
+        ? p.viewLayout
+        : DEFAULT_DISPLAY_OPTIONS.viewLayout,
+    stock:
+      p.stock && typeof p.stock === "object"
+        ? { ...DEFAULT_DISPLAY_OPTIONS.stock, ...p.stock }
+        : DEFAULT_DISPLAY_OPTIONS.stock,
+    zSliceEnabled: false,
+    hiddenTools: [],
+    hiddenHNumbers: [],
+    hiddenDNumbers: [],
+    hiddenPrograms: [],
+  };
+}
+
+export function parseAllSettingsBundle(rawText: string): ParsedAllSettingsBundle {
+  const parsed = JSON.parse(rawText) as unknown;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("TomboGCoder 全設定バックアップ JSON の形式が正しくありません。");
+  }
+  const obj = parsed as Record<string, unknown>;
+  const hasKnownSection =
+    obj.schema === "tombo-gcoder-all-settings" ||
+    "appPreferences" in obj ||
+    "machineProfiles" in obj ||
+    "replaceBatches" in obj ||
+    "snippets" in obj ||
+    "displayOptions" in obj;
+
+  if (!hasKnownSection) {
+    throw new Error(
+      "TomboGCoder の全設定バックアップデータが見つかりませんでした（別の JSON ファイルの可能性があります）。",
+    );
+  }
+
+  const out: ParsedAllSettingsBundle = {};
+
+  if (obj.appPreferences && typeof obj.appPreferences === "object") {
+    out.appPreferences = normalizeAppPreferences(obj.appPreferences as Partial<AppPreferences>);
+  }
+
+  if (Array.isArray(obj.machineProfiles) && obj.machineProfiles.length > 0) {
+    const imported = parseImportedMachineProfiles(JSON.stringify(obj.machineProfiles));
+    const builtins = BUILTIN_MACHINE_PROFILES.map((b) => ({
+      ...b,
+      config: cloneMachineConfig(b.config),
+    }));
+    const importedIds = new Set(imported.map((p) => p.id));
+    const missingBuiltins = builtins.filter((b) => !importedIds.has(b.id));
+    out.machineProfiles = [...missingBuiltins, ...imported];
+  }
+
+  if (typeof obj.activeMachineId === "string" && obj.activeMachineId.trim()) {
+    out.activeMachineId = obj.activeMachineId.trim();
+  }
+
+  if (obj.displayOptions && typeof obj.displayOptions === "object") {
+    out.displayOptions = normalizeDisplayOptions(obj.displayOptions as Partial<DisplayOptions>);
+  }
+
+  if (Array.isArray(obj.replaceBatches)) {
+    out.replaceBatches = repairReplaceBatches(obj.replaceBatches as ReplaceBatch[]);
+  }
+
+  if (Array.isArray(obj.snippets)) {
+    const validSnips: NcSnippet[] = [];
+    obj.snippets.forEach((s, idx) => {
+      if (!s || typeof s !== "object") return;
+      const rec = s as Partial<NcSnippet>;
+      if (typeof rec.name !== "string" || typeof rec.body !== "string") return;
+      validSnips.push({
+        id: typeof rec.id === "string" && rec.id.trim() ? rec.id : `snip-imp-${Date.now()}-${idx}`,
+        name: rec.name,
+        category: typeof rec.category === "string" && rec.category.trim() ? rec.category : "共通",
+        body: rec.body,
+      });
+    });
+    out.snippets = validSnips;
+  }
+
+  if (obj.autoBreak && typeof obj.autoBreak === "object") {
+    const ab = obj.autoBreak as Partial<AutoBreakConfig>;
+    out.autoBreak = {
+      onToolChange:
+        typeof ab.onToolChange === "boolean" ? ab.onToolChange : DEFAULT_AUTO_BREAK.onToolChange,
+      onM00: typeof ab.onM00 === "boolean" ? ab.onM00 : DEFAULT_AUTO_BREAK.onM00,
+      onZPlunge: typeof ab.onZPlunge === "boolean" ? ab.onZPlunge : DEFAULT_AUTO_BREAK.onZPlunge,
+      onCompChange:
+        typeof ab.onCompChange === "boolean" ? ab.onCompChange : DEFAULT_AUTO_BREAK.onCompChange,
+      onErrorLine:
+        typeof ab.onErrorLine === "boolean" ? ab.onErrorLine : DEFAULT_AUTO_BREAK.onErrorLine,
+    };
+  }
+
+  if (typeof obj.editorFontSize === "number" && Number.isFinite(obj.editorFontSize)) {
+    out.editorFontSize = Math.min(24, Math.max(9, Math.round(obj.editorFontSize)));
+  }
+
+  if (typeof obj.playbackSpeed === "number" && Number.isFinite(obj.playbackSpeed) && obj.playbackSpeed > 0) {
+    out.playbackSpeed = obj.playbackSpeed;
+  }
+
+  if (typeof obj.skipToolChangeTime === "boolean") {
+    out.skipToolChangeTime = obj.skipToolChangeTime;
+  }
+
+  if (obj.uiLayout && typeof obj.uiLayout === "object") {
+    const l = obj.uiLayout as Partial<SavedUiLayout>;
+    out.uiLayout = {
+      sidebarOpen: typeof l.sidebarOpen === "boolean" ? l.sidebarOpen : DEFAULT_UI_LAYOUT.sidebarOpen,
+      sidebarTab:
+        l.sidebarTab === "filter" ||
+        l.sidebarTab === "machine" ||
+        l.sidebarTab === "edit" ||
+        l.sidebarTab === "debug"
+          ? l.sidebarTab
+          : DEFAULT_UI_LAYOUT.sidebarTab,
+      sidebarWidth:
+        typeof l.sidebarWidth === "number"
+          ? Math.min(420, Math.max(210, l.sidebarWidth))
+          : DEFAULT_UI_LAYOUT.sidebarWidth,
+      editorOpen: typeof l.editorOpen === "boolean" ? l.editorOpen : DEFAULT_UI_LAYOUT.editorOpen,
+      editorRatio:
+        typeof l.editorRatio === "number"
+          ? Math.min(0.68, Math.max(0.18, l.editorRatio))
+          : DEFAULT_UI_LAYOUT.editorRatio,
+      bottomCollapsed:
+        typeof l.bottomCollapsed === "boolean"
+          ? l.bottomCollapsed
+          : DEFAULT_UI_LAYOUT.bottomCollapsed,
+      bottomTab:
+        l.bottomTab === "cycle" ||
+        l.bottomTab === "problems" ||
+        l.bottomTab === "modal" ||
+        l.bottomTab === "macros"
+          ? l.bottomTab
+          : DEFAULT_UI_LAYOUT.bottomTab,
+      bottomHeight:
+        typeof l.bottomHeight === "number"
+          ? Math.min(460, Math.max(120, l.bottomHeight))
+          : DEFAULT_UI_LAYOUT.bottomHeight,
+    };
+  }
+
+  return out;
 }

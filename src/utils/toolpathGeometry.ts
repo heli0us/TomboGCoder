@@ -311,6 +311,126 @@ interface ColoredToken {
   color: string;
 }
 
+/**
+ * CAD 標準形状の計測スナップマーカー（ビルボード Sprite）を生成する。
+ * - endpoint: 白の四角 □
+ * - midpoint: ライム緑の三角 △
+ * - center:   イエローの十字丸 ⊕
+ * - onpath:   オレンジの小丸 ○
+ * - committed: 確定済み計測点のオレンジ塗り丸（白縁付き）
+ */
+export function createSnapMarkerSprite(
+  kind: SnapKind | "committed",
+  screenPx: number,
+  renderOrder = 20,
+): THREE.Sprite {
+  const size = 64;
+  const c = size / 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+
+    const strokeWithHalo = (draw: () => void, strokeColor: string, lineWidth: number) => {
+      ctx.beginPath();
+      draw();
+      ctx.strokeStyle = "rgba(9, 12, 18, 0.92)";
+      ctx.lineWidth = lineWidth + 5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      draw();
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    };
+
+    if (kind === "endpoint") {
+      const half = 17;
+      strokeWithHalo(
+        () => ctx.rect(c - half, c - half, half * 2, half * 2),
+        MEASURE_COLORS.snap.endpoint.hex,
+        6,
+      );
+      ctx.beginPath();
+      ctx.arc(c, c, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = MEASURE_COLORS.snap.endpoint.hex;
+      ctx.fill();
+    } else if (kind === "midpoint") {
+      const r = 21;
+      const topY = c - r + 1;
+      const botY = c + r * 0.68;
+      const halfW = r * 0.96;
+      strokeWithHalo(
+        () => {
+          ctx.moveTo(c, topY);
+          ctx.lineTo(c + halfW, botY);
+          ctx.lineTo(c - halfW, botY);
+          ctx.closePath();
+        },
+        MEASURE_COLORS.snap.midpoint.hex,
+        6,
+      );
+    } else if (kind === "center") {
+      const r = 16;
+      strokeWithHalo(
+        () => {
+          ctx.arc(c, c, r, 0, Math.PI * 2);
+          ctx.moveTo(c - r - 7, c);
+          ctx.lineTo(c + r + 7, c);
+          ctx.moveTo(c, c - r - 7);
+          ctx.lineTo(c, c + r + 7);
+        },
+        MEASURE_COLORS.snap.center.hex,
+        5.5,
+      );
+    } else if (kind === "onpath") {
+      const r = 15;
+      strokeWithHalo(
+        () => ctx.arc(c, c, r, 0, Math.PI * 2),
+        MEASURE_COLORS.snap.onpath.hex,
+        6,
+      );
+      ctx.beginPath();
+      ctx.arc(c, c, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = MEASURE_COLORS.snap.onpath.hex;
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(c, c, 19, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(9, 12, 18, 0.9)";
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(c, c, 15.5, 0, Math.PI * 2);
+      ctx.fillStyle = MEASURE_COLORS.chain;
+      ctx.fill();
+      ctx.strokeStyle = "#fff7ed";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.userData.screenPx = screenPx;
+  sprite.renderOrder = renderOrder;
+  return sprite;
+}
+
 /** 連続チェーン計測の各線分中点に浮かべる角丸ピル型の寸法ラベルスプライトを生成（ΔXYZ 軸色分け対応） */
 export function createMeasureLabelSprite(
   data: MeasureLabelData,

@@ -7,7 +7,12 @@ import {
   formatDuration,
   getToolColor,
 } from "../../types/nc";
-import { computeProgramStats } from "../../utils/filterResult";
+import {
+  buildSubCallersMap,
+  computeProgramStats,
+  getProgramSoloHiddenList,
+  isProgramSoloActive,
+} from "../../utils/filterResult";
 import {
   HELPER_COLORS,
   MOTION_COLORS,
@@ -233,6 +238,10 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   };
 
   const programStats = useMemo(() => computeProgramStats(parseResult), [parseResult]);
+  const subCallersMap = useMemo(
+    () => buildSubCallersMap(parseResult?.programSubCalls),
+    [parseResult?.programSubCalls],
+  );
 
   const toggleProgramVisibility = (prog: string) => {
     const exists = displayOptions.hiddenPrograms.includes(prog);
@@ -257,7 +266,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   const soloProgram = (prog: string) => {
     const all = parseResult?.detectedPrograms ?? [];
     onUpdateDisplayOptions({
-      hiddenPrograms: all.filter((p) => p !== prog),
+      hiddenPrograms: getProgramSoloHiddenList(all, prog, parseResult?.programSubCalls),
     });
     const stat = programStats.get(prog);
     if (stat) {
@@ -572,21 +581,31 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
           <div className="space-y-1 flex-1 min-h-[160px] overflow-y-auto pr-0.5">
             {parseResult.detectedPrograms.map((prog) => {
               const visible = !displayOptions.hiddenPrograms.includes(prog);
-              const isSolo =
-                parseResult.detectedPrograms.length > 1 &&
-                visible &&
-                displayOptions.hiddenPrograms.length === parseResult.detectedPrograms.length - 1;
+              const isSolo = isProgramSoloActive(
+                parseResult.detectedPrograms,
+                displayOptions.hiddenPrograms,
+                prog,
+                parseResult.programSubCalls,
+              );
+              const callers = subCallersMap.get(prog);
+              const isSubProgram = Boolean(callers && callers.size > 0);
+              const calledSubs = parseResult.programSubCalls?.[prog] ?? [];
               const stat = programStats.get(prog);
               const comment = stat?.comment ?? "";
               const timeSec = stat?.timeSec ?? 0;
               const startLine = stat?.firstLine ?? 1;
+              const callerNote = isSubProgram
+                ? ` [サブプロ ← ${Array.from(callers!).join(", ")}]`
+                : calledSubs.length > 0
+                  ? ` [呼出サブ: ${calledSubs.join(", ")}]`
+                  : "";
               return (
                 <div
                   key={prog}
                   title={
                     comment
-                      ? `${prog} (${comment}) — L${startLine} / ${formatDuration(timeSec)}`
-                      : `${prog} — L${startLine} / ${formatDuration(timeSec)}`
+                      ? `${prog} (${comment})${callerNote} — L${startLine} / ${formatDuration(timeSec)}`
+                      : `${prog}${callerNote} — L${startLine} / ${formatDuration(timeSec)}`
                   }
                   className={`group flex items-center justify-between gap-1.5 py-1 px-2 rounded border transition-colors ${
                     isSolo
@@ -604,6 +623,14 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                       className="accent-[#0078d4] shrink-0"
                     />
                     <span className="font-mono font-semibold text-[#dcdcaa] shrink-0">{prog}</span>
+                    {isSubProgram && (
+                      <span
+                        className="px-1 py-0 rounded bg-[#0c4a6e]/65 border border-[#38bdf8]/45 font-mono text-[9px] text-[#7dd3fc] shrink-0"
+                        title={`サブプログラム（呼出元: ${Array.from(callers!).join(", ")}）`}
+                      >
+                        SUB
+                      </span>
+                    )}
                     {comment && (
                       <span className="text-[10.5px] text-[#94a3b8] truncate min-w-0">
                         {comment}
@@ -622,7 +649,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                             ? "bg-[#0078d4] text-white opacity-100"
                             : "bg-[#094771] hover:bg-[#0078d4] text-white opacity-70 group-hover:opacity-100"
                         }`}
-                        title={`${prog} のみ単独表示してエディタ先頭(L${startLine})へ頭出し`}
+                        title={
+                          calledSubs.length > 0
+                            ? `${prog} と呼出先サブプロ (${calledSubs.join(", ")}) を表示して L${startLine} へ頭出し`
+                            : `${prog} のみ単独表示してエディタ先頭(L${startLine})へ頭出し`
+                        }
                       >
                         のみ
                       </button>

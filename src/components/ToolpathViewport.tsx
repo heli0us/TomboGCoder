@@ -23,6 +23,7 @@ import {
   buildPartialToolWidthPositions,
   buildToolWidthFillMesh,
   createMeasureLabelSprite,
+  createSnapMarkerSprite,
   disposeGroupChildren,
   extractSnapPoints,
   getMotionColor,
@@ -246,6 +247,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   const [zoomBox, setZoomBox] = useState<ZoomBox | null>(null);
   const [measureMode, setMeasureMode] = useState<boolean>(false);
   const [measurePoints, setMeasurePoints] = useState<SnapPoint[]>([]);
+  const measurePointsRef = useRef<SnapPoint[]>(measurePoints);
+  measurePointsRef.current = measurePoints;
   const [measureLabelMode, setMeasureLabelMode] = useState<MeasureLabelMode>(() =>
     loadSavedMeasureLabelMode(),
   );
@@ -989,14 +992,22 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
       if (e.key !== "Escape") return;
       if (measureMode) {
-        setMeasurePoints([]);
+        e.preventDefault();
+        if (measurePointsRef.current.length > 0) {
+          // 1回目: 選択中の計測点のみ解除（計測モードとシーク位置は維持してすぐ次の計測へ）
+          setMeasurePoints([]);
+          return;
+        }
+        // 2回目（計測点未選択時）: 計測モードを終了
         setMeasureMode(false);
         setSnapHover(null);
         setMeasureHoverSeg(null);
+        return;
       }
       if (navModeRef.current === "windowZoom") {
         setZoomBox(null);
         setNavMode("pan");
+        return;
       }
       // 3D画面で ESC を押したら状態を 0（加工終了後の全体表示）へ戻す
       callbacksRef.current.onSelectSegmentIndex(0, false);
@@ -2078,11 +2089,15 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       addRelDot(seg.start, HOVER_COLORS.startDotNum, 3.6, 16);
       addRelDot(seg.end, HOVER_COLORS.endDotNum, 4.0, 16);
     } else {
-      // 計測モード中はハイライト中の軌道の特徴点（端点・中点）をスナップ種別と完全一致する色でガイド表示
-      addRelDot(seg.start, MEASURE_COLORS.snap.endpoint.num, 3.0, 16);
-      addRelDot(seg.end, MEASURE_COLORS.snap.endpoint.num, 3.0, 16);
+      // 計測モード中はハイライト中の軌道の特徴点（端点=□白・中点=△ライム緑）をCAD標準記号でガイド表示
+      const sStart = createSnapMarkerSprite("endpoint", 11, 16);
+      sStart.position.set(seg.start.x, seg.start.y, seg.start.z);
+      const sEnd = createSnapMarkerSprite("endpoint", 11, 16);
+      sEnd.position.set(seg.end.x, seg.end.y, seg.end.z);
       const mid = samplePolylineAt(seg.points, 0.5).pos;
-      addRelDot(mid, MEASURE_COLORS.snap.midpoint.num, 3.2, 16);
+      const sMid = createSnapMarkerSprite("midpoint", 12, 16);
+      sMid.position.set(mid.x, mid.y, mid.z);
+      hg.add(sStart, sEnd, sMid);
     }
 
     // 円弧補間 (G02/G03) の場合は円の中心マーカー（相対サイズ十字クロス＋球）と半径ガイド破線を表示
@@ -2148,19 +2163,18 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     if (!mg) return;
     disposeGroupChildren(mg);
 
-    const addRelMarker = (pos: Point3, color: number, screenPx: number) => {
-      const mesh = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 16, 16),
-        new THREE.MeshBasicMaterial({ color, depthTest: false }),
-      );
-      mesh.position.set(pos.x, pos.y, pos.z);
-      mesh.userData.screenPx = screenPx;
-      mesh.renderOrder = 20;
-      mg.add(mesh);
+    const addCadMarker = (
+      pos: Point3,
+      kind: SnapPoint["kind"] | "committed",
+      screenPx: number,
+    ) => {
+      const sprite = createSnapMarkerSprite(kind, screenPx, 20);
+      sprite.position.set(pos.x, pos.y, pos.z);
+      mg.add(sprite);
     };
 
     if (snapHover && measureMode) {
-      addRelMarker(snapHover.snap.pos, MEASURE_COLORS.snap[snapHover.snap.kind].num, 4.8);
+      addCadMarker(snapHover.snap.pos, snapHover.snap.kind, 16);
     }
 
     // 確定済みの計測点が「円弧中心」の場合、どの円弧の中心を取ったか分かるよう対象円弧をオレンジでハイライト維持
@@ -2175,7 +2189,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           18,
         );
       }
-      addRelMarker(mp.pos, MEASURE_COLORS.chainNum, 5.2);
+      addCadMarker(mp.pos, "committed", 13.5);
     }
 
     // 確定済みチェーンの各線分（P[i]→P[i+1]）と、中点に浮かぶ長さラベルを描画

@@ -32,7 +32,7 @@ import {
   UnsavedChangesModal,
 } from "./components/FileActionModals";
 import { HelpModal } from "./components/HelpModals";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type SettingsCategory } from "./components/SettingsModal";
 import {
   ToastContainer,
   type ToastAction,
@@ -66,13 +66,19 @@ import {
   stopWatchFile,
   takePendingOpenFile,
 } from "./services/ncApi";
+import pkg from "../package.json";
 import { buildCsvReport, buildHtmlReport } from "./utils/reportGenerator";
-import { buildFilteredParseResult } from "./utils/filterResult";
+import {
+  buildFilteredParseResult,
+  getProgramSoloHiddenList,
+  isProgramSoloActive,
+} from "./utils/filterResult";
 import { applyReplaceRulesToText, parseImportedReplaceBatches } from "./utils/replaceEngine";
 import {
   ACTIVE_MACHINE_ID_STORAGE_KEY,
   APP_PREFERENCES_STORAGE_KEY,
   AUTO_BREAK_STORAGE_KEY,
+  type AllSettingsBundle,
   DISPLAY_OPTIONS_STORAGE_KEY,
   EDITOR_FONT_SIZE_STORAGE_KEY,
   MACHINE_PROFILES_STORAGE_KEY,
@@ -95,6 +101,8 @@ import {
   loadSavedRecentFiles,
   loadSavedReplaceBatches,
   loadSavedUiLayout,
+  normalizeAppPreferences,
+  parseAllSettingsBundle,
   parseImportedMachineProfiles,
   prepareInsertNcCode,
   sanitizeFileName,
@@ -167,6 +175,12 @@ export function App() {
   );
   const [helpModal, setHelpModal] = useState<null | "shortcuts" | "about">(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [settingsInitialCategory, setSettingsInitialCategory] =
+    useState<SettingsCategory>("viewport");
+  const [editToolsSubTabReq, setEditToolsSubTabReq] = useState<{
+    tab: "replace" | "snippet";
+    seq: number;
+  } | null>(null);
   const [csawModalOpen, setCsawModalOpen] = useState<boolean>(false);
   const [tomboMode, setTomboMode] = useState<boolean>(false);
   const logoClickRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
@@ -304,6 +318,15 @@ export function App() {
     [machineProfiles, activeMachineId],
   );
   const machineConfig = activeMachineProfile.config;
+  // 解析用マシン設定：環境設定のグローバル Sim 置換（マシン非依存）を先頭へ結合する
+  const effectiveMachineConfig = useMemo<MachineConfig>(() => {
+    const globalRules = appPreferences.globalSimReplaceRules;
+    if (!globalRules || globalRules.length === 0) return machineConfig;
+    return {
+      ...machineConfig,
+      simReplaceRules: [...globalRules, ...(machineConfig.simReplaceRules ?? [])],
+    };
+  }, [machineConfig, appPreferences.globalSimReplaceRules]);
 
   useEffect(() => {
     try {
@@ -788,7 +811,7 @@ export function App() {
     if (
       activeTab.parseResult &&
       activeTab.parsedSource === source &&
-      activeTab.parsedMachineConfig === machineConfig
+      activeTab.parsedMachineConfig === effectiveMachineConfig
     ) {
       if (pendingAutoFitRef.current && activeTab.parseResult.boundingBox.valid) {
         pendingAutoFitRef.current = false;
@@ -802,7 +825,7 @@ export function App() {
     const timer = window.setTimeout(async () => {
       setIsParsing(true);
       try {
-        const res = await parseNcProgram(source, machineConfig, filePath);
+        const res = await parseNcProgram(source, effectiveMachineConfig, filePath);
         if (!cancelled) {
           updateTabById(targetTabId, (t) => {
             const total = res.compensatedSegments.length;
@@ -811,7 +834,7 @@ export function App() {
               ...t,
               parseResult: res,
               parsedSource: source,
-              parsedMachineConfig: machineConfig,
+              parsedMachineConfig: effectiveMachineConfig,
               activeSegmentIndex: nextStep,
             };
           });
@@ -833,7 +856,7 @@ export function App() {
       window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab?.id, source, machineConfig, filePath, updateTabById]);
+  }, [activeTab?.id, source, effectiveMachineConfig, filePath, updateTabById]);
 
   // サイドバー幅 / エディタ幅 / ボトムパネル高さの統合ドラッグリサイズ
   useEffect(() => {
@@ -1761,6 +1784,158 @@ export function App() {
     }
   }, [importMachineProfilesFromText]);
 
+  const handleExportAllSettings = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const bundle: AllSettingsBundle = {
+        schema: "tombo-gcoder-all-settings",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        appVersion: pkg.version,
+        appPreferences,
+        machineProfiles,
+        activeMachineId,
+        displayOptions: {
+          ...displayOptions,
+          zSliceEnabled: false,
+          hiddenTools: [],
+          hiddenHNumbers: [],
+          hiddenDNumbers: [],
+          hiddenPrograms: [],
+        },
+        replaceBatches,
+        snippets,
+        autoBreak,
+        editorFontSize,
+        playbackSpeed,
+        skipToolChangeTime,
+        uiLayout: {
+          sidebarOpen,
+          sidebarTab,
+          sidebarWidth,
+          editorOpen,
+          editorRatio,
+          bottomCollapsed,
+          bottomTab,
+          bottomHeight,
+        },
+      };
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
+        now.getDate(),
+      ).padStart(2, "0")}`;
+      const saved = await exportJsonFile(
+        `TomboGCoder_AllSettings_${stamp}.json`,
+        JSON.stringify(bundle, null, 2),
+        "TomboGCoder すべての設定を一括エクスポート",
+      );
+      if (saved) {
+        showToast("すべての設定を一括エクスポートしました", { variant: "success" });
+      }
+    } catch (err) {
+      setParseError(`全設定エクスポートエラー: ${String(err)}`);
+    }
+  }, [
+    appPreferences,
+    machineProfiles,
+    activeMachineId,
+    displayOptions,
+    replaceBatches,
+    snippets,
+    autoBreak,
+    editorFontSize,
+    playbackSpeed,
+    skipToolChangeTime,
+    sidebarOpen,
+    sidebarTab,
+    sidebarWidth,
+    editorOpen,
+    editorRatio,
+    bottomCollapsed,
+    bottomTab,
+    bottomHeight,
+    showToast,
+  ]);
+
+  const handleImportAllSettings = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const file = await openJsonFileDialog("TomboGCoder 全設定バックアップ JSON をインポート");
+      if (!file) return;
+      const imported = parseAllSettingsBundle(file.content);
+      const appliedLabels: string[] = [];
+
+      if (imported.appPreferences) {
+        setAppPreferences(imported.appPreferences);
+        setWatchExternal(imported.appPreferences.defaultWatchExternal);
+        void setSingleInstanceEnabled(imported.appPreferences.singleInstance).catch(() => {});
+        appliedLabels.push("環境設定");
+      }
+      if (imported.machineProfiles) {
+        setMachineProfiles(imported.machineProfiles);
+        const nextActive =
+          imported.activeMachineId &&
+          imported.machineProfiles.some((p) => p.id === imported.activeMachineId)
+            ? imported.activeMachineId
+            : (imported.machineProfiles[0]?.id ?? activeMachineId);
+        setActiveMachineId(nextActive);
+        appliedLabels.push(`マシン ${imported.machineProfiles.length}台`);
+      } else if (
+        imported.activeMachineId &&
+        machineProfiles.some((p) => p.id === imported.activeMachineId)
+      ) {
+        setActiveMachineId(imported.activeMachineId);
+      }
+      if (imported.displayOptions) {
+        setDisplayOptions(imported.displayOptions);
+        appliedLabels.push("表示設定");
+      }
+      if (imported.replaceBatches) {
+        setReplaceBatches(imported.replaceBatches);
+        appliedLabels.push(`置換 ${imported.replaceBatches.length}セット`);
+      }
+      if (imported.snippets) {
+        setSnippets(imported.snippets);
+        appliedLabels.push(`定型文 ${imported.snippets.length}件`);
+      }
+      if (imported.autoBreak) {
+        setAutoBreak(imported.autoBreak);
+      }
+      if (imported.editorFontSize !== undefined) {
+        handleChangeEditorFontSize(imported.editorFontSize);
+      }
+      if (imported.playbackSpeed !== undefined) {
+        handleChangePlaybackSpeed(imported.playbackSpeed);
+      }
+      if (imported.skipToolChangeTime !== undefined) {
+        setSkipToolChangeTime(imported.skipToolChangeTime);
+      }
+      if (imported.uiLayout) {
+        setSidebarOpen(imported.uiLayout.sidebarOpen);
+        setSidebarTab(imported.uiLayout.sidebarTab);
+        setSidebarWidth(imported.uiLayout.sidebarWidth);
+        setEditorOpen(imported.uiLayout.editorOpen);
+        setEditorRatio(imported.uiLayout.editorRatio);
+        setBottomCollapsed(imported.uiLayout.bottomCollapsed);
+        setBottomTab(imported.uiLayout.bottomTab);
+        setBottomHeight(imported.uiLayout.bottomHeight);
+      }
+
+      showToast(
+        `全設定をインポートしました (${appliedLabels.join("・") || "完了"})`,
+        { variant: "success" },
+      );
+    } catch (err) {
+      setParseError(`全設定インポートエラー: ${String(err)}`);
+    }
+  }, [
+    activeMachineId,
+    machineProfiles,
+    handleChangeEditorFontSize,
+    handleChangePlaybackSpeed,
+    showToast,
+  ]);
+
   // ウィンドウへのファイル ドラッグ＆ドロップ監視（NC: スタート画面なら即開く / 編集中は新規or挿入選択、JSON: マシン設定読込）
   const importMachineRef = useRef(importMachineProfilesFromText);
   importMachineRef.current = importMachineProfilesFromText;
@@ -1771,17 +1946,24 @@ export function App() {
     if (!isTauriRuntime()) return;
     let unlisten: (() => void) | null = null;
     let active = true;
+    // 外部ファイルパスを伴うネイティブ D&D のみオーバーレイを表示する（アプリ内 UI ドラッグ誤爆防止）
+    let hasDraggedFiles = false;
 
     (async () => {
       try {
         unlisten = await getCurrentWindow().onDragDropEvent(async (event) => {
           if (!active) return;
           const payload = event.payload;
-          if (payload.type === "enter" || payload.type === "over") {
-            setIsDragOver(true);
+          if (payload.type === "enter") {
+            hasDraggedFiles = Array.isArray(payload.paths) && payload.paths.length > 0;
+            if (hasDraggedFiles) setIsDragOver(true);
+          } else if (payload.type === "over") {
+            if (hasDraggedFiles) setIsDragOver(true);
           } else if (payload.type === "leave") {
+            hasDraggedFiles = false;
             setIsDragOver(false);
           } else if (payload.type === "drop") {
+            hasDraggedFiles = false;
             setIsDragOver(false);
             const firstPath = payload.paths[0];
             if (!firstPath) return;
@@ -2168,11 +2350,15 @@ export function App() {
     }
   }, [effectiveResult, parseResult, fileName, machineConfig, showToast]);
 
-  // 指定した O番号 1件だけの専用 HTML / CSV レポートを直接出力
+  // 指定した O番号 1件だけの専用 HTML / CSV レポートを直接出力（呼出先サブプロも自動包含）
   const handleExportProgramReport = useCallback(
     async (programNumber: string, kind: "html" | "csv") => {
       if (!parseResult || !isTauriRuntime()) return;
-      const hidden = parseResult.detectedPrograms.filter((p) => p !== programNumber);
+      const hidden = getProgramSoloHiddenList(
+        parseResult.detectedPrograms,
+        programNumber,
+        parseResult.programSubCalls,
+      );
       const scoped = buildFilteredParseResult(parseResult, hidden);
       if (!scoped) return;
       try {
@@ -2493,7 +2679,9 @@ export function App() {
       }
       const meta = parseResult?.programMetas?.find((m) => m.programNumber === prog);
       const suffix = meta?.comment ? ` (${meta.comment})` : "";
-      showToast(`${prog}${suffix} を単独表示・L${targetLine} へ頭出ししました`);
+      const calledSubs = parseResult?.programSubCalls?.[prog] ?? [];
+      const subNote = calledSubs.length > 0 ? ` + サブプロ ${calledSubs.length}件` : "";
+      showToast(`${prog}${suffix}${subNote} を単独表示・L${targetLine} へ頭出ししました`);
     },
     [editorOpen, parseResult, showToast],
   );
@@ -2505,10 +2693,13 @@ export function App() {
         handleFocusProgram(prog, firstLine);
         return;
       }
-      const nextHidden = all.filter((p) => p !== prog);
-      const alreadySolo =
-        effectiveDisplayOptions.hiddenPrograms.length === nextHidden.length &&
-        !effectiveDisplayOptions.hiddenPrograms.includes(prog);
+      const nextHidden = getProgramSoloHiddenList(all, prog, parseResult?.programSubCalls);
+      const alreadySolo = isProgramSoloActive(
+        all,
+        effectiveDisplayOptions.hiddenPrograms,
+        prog,
+        parseResult?.programSubCalls,
+      );
       if (alreadySolo) {
         handleUpdateDisplayOptions({ hiddenPrograms: [] });
         showToast(`全 ${all.length} プログラム表示へ戻しました`);
@@ -2600,7 +2791,10 @@ export function App() {
         onToggleWatchExternal={() => setWatchExternal((v) => !v)}
         onExportCsv={handleExportCsv}
         onExportHtml={handleExportHtml}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsInitialCategory("viewport");
+          setSettingsOpen(true);
+        }}
         onQuitApp={handleQuitApp}
         onEditUndo={() => {
           setEditorOpen(true);
@@ -2619,13 +2813,19 @@ export function App() {
           ncEditorRef.current?.selectAll();
         }}
         onInsertExternalFile={handleInsertExternalFile}
-        onOpenEditToolsPanel={() => {
+        onOpenEditToolsPanel={(subTab) => {
+          if (subTab) {
+            setEditToolsSubTabReq((prev) => ({ tab: subTab, seq: (prev?.seq ?? 0) + 1 }));
+          }
           setSidebarTab("edit");
           setSidebarOpen(true);
         }}
         replaceBatches={replaceBatches}
         onRunReplaceBatch={handleRunReplaceBatch}
+        snippets={snippets}
+        onInsertSnippet={handleInsertSnippet}
         editorSelection={editorSelection}
+        topBarWidgets={appPreferences.topBarWidgets}
         csawExtensionEnabled={appPreferences.extCsawEnabled}
         onOpenCsawGenerator={() => setCsawModalOpen(true)}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
@@ -2771,6 +2971,14 @@ export function App() {
                 onExportActiveMachineProfile={handleExportActiveMachineProfile}
                 onExportAllMachineProfiles={handleExportAllMachineProfiles}
                 onImportMachineProfiles={handleImportMachineProfiles}
+                globalSimRuleCount={
+                  appPreferences.globalSimReplaceRules.filter((r) => r.enabled && r.pattern).length
+                }
+                onOpenGlobalSimSettings={() => {
+                  setSettingsInitialCategory("sim_replace");
+                  setSettingsOpen(true);
+                }}
+                editToolsSubTabReq={editToolsSubTabReq}
                 replaceBatches={replaceBatches}
                 onUpdateReplaceBatches={setReplaceBatches}
                 onRunReplaceBatch={handleRunReplaceBatch}
@@ -2941,6 +3149,7 @@ export function App() {
                         activeTab ? (tabViewStatesRef.current[activeTab.id] ?? null) : null
                       }
                       fontSize={editorFontSize}
+                      fontFamily={appPreferences.editorFontFamily}
                       wordWrap={appPreferences.editorWordWrap}
                       followTrace={
                         appPreferences.editorLinkSeekBar && appPreferences.editorFollowTrace
@@ -3132,15 +3341,20 @@ export function App() {
       <SettingsModal
         open={settingsOpen}
         isMac={isMac}
+        initialCategory={settingsInitialCategory}
         preferences={appPreferences}
         onUpdatePreferences={handleUpdateAppPreferences}
         onResetPreferences={() => {
-          setAppPreferences({ ...DEFAULT_APP_PREFERENCES });
+          setAppPreferences((prev) => ({
+            ...normalizeAppPreferences(null),
+            // 登録済みのグローバル Sim 置換ルールは誤消去を防ぐため保持する
+            globalSimReplaceRules: prev.globalSimReplaceRules,
+          }));
           setWatchExternal(DEFAULT_APP_PREFERENCES.defaultWatchExternal);
           void setSingleInstanceEnabled(DEFAULT_APP_PREFERENCES.singleInstance).catch(() => {});
           handleChangeEditorFontSize(13);
           handleChangePlaybackSpeed(30);
-          showToast("アプリ環境設定を初期値に戻しました");
+          showToast("アプリ環境設定を初期値に戻しました（グローバルSim置換は保持）");
         }}
         displayOptions={displayOptions}
         onUpdateDisplayOptions={(patch) =>
@@ -3174,6 +3388,12 @@ export function App() {
         }}
         onOpenShortcuts={() => setHelpModal("shortcuts")}
         onOpenCsawGenerator={() => setCsawModalOpen(true)}
+        onExportAllSettings={() => {
+          void handleExportAllSettings();
+        }}
+        onImportAllSettings={() => {
+          void handleImportAllSettings();
+        }}
         onClose={() => setSettingsOpen(false)}
       />
       <CsawGeneratorModal

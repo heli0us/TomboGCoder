@@ -78,6 +78,52 @@ const formatSnapBadgeLabel = (sp: SnapPoint): string => {
   return base;
 };
 
+/** CAD 標準スナップ記号（3D マーカーと色・形を完全一致） */
+const SnapKindIcon: React.FC<{ kind: SnapPoint["kind"]; size?: number }> = ({
+  kind,
+  size = 11,
+}) => {
+  const color = MEASURE_COLORS.snap[kind].hex;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className="shrink-0"
+      aria-hidden="true"
+    >
+      {kind === "endpoint" && (
+        <>
+          <rect x="2.5" y="2.5" width="11" height="11" stroke={color} strokeWidth="2" />
+          <circle cx="8" cy="8" r="1.4" fill={color} />
+        </>
+      )}
+      {kind === "midpoint" && (
+        <polygon
+          points="8,2 14,13.2 2,13.2"
+          stroke={color}
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+      )}
+      {kind === "center" && (
+        <>
+          <circle cx="8" cy="8" r="4.5" stroke={color} strokeWidth="1.8" />
+          <line x1="1" y1="8" x2="15" y2="8" stroke={color} strokeWidth="1.6" />
+          <line x1="8" y1="1" x2="8" y2="15" stroke={color} strokeWidth="1.6" />
+        </>
+      )}
+      {kind === "onpath" && (
+        <>
+          <circle cx="8" cy="8" r="4.8" stroke={color} strokeWidth="2" />
+          <circle cx="8" cy="8" r="1.8" fill={color} />
+        </>
+      )}
+    </svg>
+  );
+};
+
 export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
   containerWidth,
   containerHeight,
@@ -109,7 +155,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                   {measurementStats.segments.length === 1
                     ? "計測"
                     : `計測 (${measurementStats.segments.length}区間)`}{" "}
-                  <span className="text-[#fbbf24] text-xs">
+                  <span className="text-[#fdba74] text-xs">
                     {measurementStats.totalLength.toFixed(3)} mm
                   </span>
                 </span>
@@ -171,34 +217,34 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                 {measurementStats.segments.length > 1 && (
                   <div className="text-[9.5px] text-[#94a3b8] font-sans flex items-center justify-between">
                     <span>最新区間 #{measurementStats.lastSegment.index}</span>
-                    <span className="font-mono text-[#fef08a] font-semibold">
+                    <span className="font-mono text-[#f8fafc] font-semibold">
                       {measurementStats.lastSegment.dist3d.toFixed(3)} mm
                     </span>
                   </div>
                 )}
-                <div className="text-[#e2e8f0] flex items-center gap-2.5">
+                <div className="text-[#f1f5f9] flex items-center gap-2.5">
                   <span>
-                    <span className="text-[#f87171]">ΔX</span>{" "}
+                    <span style={{ color: AXIS_COLORS.x }}>ΔX</span>{" "}
                     {measurementStats.lastSegment.dx.toFixed(3)}
                   </span>
                   <span>
-                    <span className="text-[#4ade80]">ΔY</span>{" "}
+                    <span style={{ color: AXIS_COLORS.y }}>ΔY</span>{" "}
                     {measurementStats.lastSegment.dy.toFixed(3)}
                   </span>
                   <span>
-                    <span className="text-[#60a5fa]">ΔZ</span>{" "}
+                    <span style={{ color: AXIS_COLORS.z }}>ΔZ</span>{" "}
                     {measurementStats.lastSegment.dz.toFixed(3)}
                   </span>
                 </div>
-                <div className="text-[#cbd5e1] text-[10px]">
+                <div className="text-[#94a3b8] text-[10px]">
                   XY{" "}
-                  <span className="text-[#38bdf8] font-semibold">
+                  <span className="text-[#f1f5f9] font-semibold">
                     {measurementStats.lastSegment.distXY.toFixed(3)}
                   </span>
                   mm
-                  <span className="text-[#6e7681] mx-1.5">|</span>
+                  <span className="text-[#4b5563] mx-1.5">|</span>
                   角度{" "}
-                  <span className="text-[#fef08a]">
+                  <span className="text-[#f1f5f9]">
                     {measurementStats.lastSegment.angleDeg.toFixed(2)}°
                   </span>
                 </div>
@@ -207,17 +253,17 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
               {/* 3点以上のとき：折れ角・始終点直線距離・各区間長さリスト */}
               {measurementStats.segments.length > 1 && (
                 <div className="border-t border-[#2a2e39] pt-1 space-y-1 text-[10px]">
-                  <div className="flex items-center justify-between text-[#cbd5e1]">
+                  <div className="flex items-center justify-between text-[#94a3b8]">
                     <span>
                       始→終 直線{" "}
-                      <span className="text-[#7dd3fc]">
+                      <span className="text-[#f1f5f9] font-semibold">
                         {measurementStats.directDist3d.toFixed(3)}
                       </span>
                     </span>
                     {measurementStats.lastCornerAngleDeg !== null && (
                       <span>
                         折れ角{" "}
-                        <span className="text-[#fde047]">
+                        <span className="text-[#f1f5f9] font-semibold">
                           {measurementStats.lastCornerAngleDeg.toFixed(2)}°
                         </span>
                       </span>
@@ -233,7 +279,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                           P{seg.index}→{seg.index + 1}
                         </span>
                         {measureLabelMode === "length" ? (
-                          <span className="text-[#fef08a] font-semibold">
+                          <span className="text-[#fdba74] font-semibold">
                             {seg.dist3d.toFixed(3)} mm
                           </span>
                         ) : (
@@ -241,23 +287,23 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                             {Math.abs(seg.dx) >= 0.0005 && (
                               <span>
                                 <span className="text-[#f87171]">X</span>
-                                <span className="text-[#e2e8f0]">{seg.dx.toFixed(2)}</span>
+                                <span className="text-[#f1f5f9]">{seg.dx.toFixed(2)}</span>
                               </span>
                             )}
                             {Math.abs(seg.dy) >= 0.0005 && (
                               <span>
                                 <span className="text-[#4ade80]">Y</span>
-                                <span className="text-[#e2e8f0]">{seg.dy.toFixed(2)}</span>
+                                <span className="text-[#f1f5f9]">{seg.dy.toFixed(2)}</span>
                               </span>
                             )}
                             {Math.abs(seg.dz) >= 0.0005 && (
                               <span>
                                 <span className="text-[#60a5fa]">Z</span>
-                                <span className="text-[#e2e8f0]">{seg.dz.toFixed(2)}</span>
+                                <span className="text-[#f1f5f9]">{seg.dz.toFixed(2)}</span>
                               </span>
                             )}
                             {measureLabelMode === "both" && (
-                              <span className="text-[#fef08a]">L{seg.dist3d.toFixed(2)}</span>
+                              <span className="text-[#fdba74]">L{seg.dist3d.toFixed(2)}</span>
                             )}
                           </span>
                         )}
@@ -285,7 +331,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                 </div>
               )}
               <div className="text-[9.5px] font-sans text-[#6e7789] border-t border-[#262a34] pt-1">
-                クリックで連続追加 · Backspaceで1点戻す · 余白クリックで解除
+                クリックで連続追加 · Backspaceで1点戻す · Escで解除(再Escで終了)
               </div>
             </>
           ) : (
@@ -299,6 +345,22 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
               </div>
             </div>
           )}
+          {/* CAD 標準スナップ記号のコンパクト凡例 */}
+          <div className="border-t border-[#2a2e39] pt-1 flex items-center justify-between gap-1 text-[9px] font-sans text-[#8e95a2]">
+            {(
+              [
+                ["endpoint", "端点"],
+                ["midpoint", "中点"],
+                ["center", "中心"],
+                ["onpath", "線上"],
+              ] as const
+            ).map(([kind, label]) => (
+              <span key={kind} className="inline-flex items-center gap-1">
+                <SnapKindIcon kind={kind} size={9} />
+                <span style={{ color: MEASURE_COLORS.snap[kind].textHex }}>{label}</span>
+              </span>
+            ))}
+          </div>
         </div>
       )}
 
@@ -328,10 +390,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
             }}
           >
             <div className="flex items-center gap-1.5" style={{ color: snapColor.textHex }}>
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: snapColor.hex }}
-              />
+              <SnapKindIcon kind={snapHover.snap.kind} size={11} />
               <span>
                 [{formatSnapBadgeLabel(snapHover.snap)}] X{p2.x.toFixed(3)} Y{p2.y.toFixed(3)} Z
                 {p2.z.toFixed(3)}
@@ -339,7 +398,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
             </div>
             {lastPt && (
               <>
-                <div className="text-[#e2e8f0] border-t border-[#32363f] pt-0.5 flex items-center gap-2">
+                <div className="text-[#f1f5f9] border-t border-[#32363f] pt-0.5 flex items-center gap-2">
                   <span>
                     <span style={{ color: AXIS_COLORS.x }}>ΔX</span> {dx.toFixed(3)}
                   </span>
@@ -350,18 +409,18 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                     <span style={{ color: AXIS_COLORS.z }}>ΔZ</span> {dz.toFixed(3)}
                   </span>
                 </div>
-                <div className="text-[#cbd5e1] text-[10px]">
-                  長さ <span className="text-[#fbbf24] font-semibold">{dist3d.toFixed(3)}</span>mm
+                <div className="text-[#94a3b8] text-[10px]">
+                  長さ <span className="text-[#fdba74] font-semibold">{dist3d.toFixed(3)}</span>mm
                   {measurePoints.length >= 2 ? (
                     <>
-                      <span className="text-[#6e7681] mx-1">|</span>
-                      計 <span className="text-[#7dd3fc]">{runningTotal.toFixed(3)}</span>mm
+                      <span className="text-[#4b5563] mx-1">|</span>
+                      計 <span className="text-[#f1f5f9] font-semibold">{runningTotal.toFixed(3)}</span>mm
                     </>
                   ) : (
                     <>
-                      <span className="text-[#6e7681] mx-1">|</span>
-                      XY <span className="text-[#38bdf8]">{distXY.toFixed(3)}</span>mm (
-                      {angleDeg.toFixed(1)}°)
+                      <span className="text-[#4b5563] mx-1">|</span>
+                      XY <span className="text-[#f1f5f9] font-semibold">{distXY.toFixed(3)}</span>mm (
+                      <span className="text-[#f1f5f9]">{angleDeg.toFixed(1)}°</span>)
                     </>
                   )}
                 </div>
@@ -495,7 +554,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                       <div
                         className={`flex items-center justify-between px-1.5 py-0.5 rounded ${
                           hitRole === "inner"
-                            ? "bg-[#f472b6]/20 ring-1 ring-[#f472b6]/60"
+                            ? "bg-[#fb923c]/20 ring-1 ring-[#fb923c]/60"
                             : ""
                         }`}
                       >

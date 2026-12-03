@@ -70,6 +70,8 @@ export interface PathSegment {
   dNumber: number;
   hNumber: number;
   programNumber: string;
+  /** 最上位の呼び出し元メイン O 番号（メイン自身の行は programNumber と同値） */
+  callerProgramNumber?: string;
   feedRate: number;
   spindleSpeed: number;
   lengthMm: number;
@@ -201,6 +203,8 @@ export interface ParseResult {
   detectedHNumbers: number[];
   detectedDNumbers: number[];
   detectedPrograms: string[];
+  /** 各 O番号から M98/G65 で呼び出されたサブプログラム O番号一覧（ネスト含む） */
+  programSubCalls?: Record<string, string[]>;
   programMetas?: ProgramMeta[];
   extractedToolDiameters: Record<number, number>;
   extractedTools: Record<number, ToolSpec>;

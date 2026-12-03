@@ -36,6 +36,7 @@ import {
 } from "./editorSearchPanel";
 import { computeLineDiff, type LineDiffKind } from "../utils/lineDiff";
 import type { Diagnostic } from "../types/nc";
+import { resolveEditorFontFamily } from "../types/preferences";
 
 export interface EditorSelectionInfo {
   from: number;
@@ -83,6 +84,7 @@ interface NcEditorProps {
   documentKey?: number;
   initialViewState?: EditorViewState | null;
   fontSize?: number;
+  fontFamily?: string;
   wordWrap?: boolean;
   followTrace?: boolean;
   activeLine: number | null;
@@ -428,6 +430,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       documentKey = 0,
       initialViewState = null,
       fontSize = 13,
+      fontFamily = "",
       wordWrap = false,
       followTrace = true,
       activeLine,
@@ -909,10 +912,27 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
   const isMacOs = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   const modKey = isMacOs ? "⌘" : "Ctrl+";
 
+  // フォントサイズ・フォントファミリー変更時に CodeMirror の文字幅計測を即座に再計算
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const raf = window.requestAnimationFrame(() => {
+      view.requestMeasure();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [fontSize, fontFamily]);
+
+  const resolvedFontFamily = resolveEditorFontFamily(fontFamily);
+
   return (
     <div
       ref={containerRef}
-      style={{ "--nc-editor-font-size": `${fontSize}px` } as React.CSSProperties}
+      style={
+        {
+          "--nc-editor-font-size": `${fontSize}px`,
+          "--nc-editor-font-family": resolvedFontFamily,
+        } as React.CSSProperties
+      }
       className="relative h-full w-full overflow-hidden"
       onContextMenu={handleContextMenu}
     >

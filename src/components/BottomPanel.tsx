@@ -23,7 +23,11 @@ import {
   getToolColor,
   motionTypeLabel,
 } from "../types/nc";
-import { computeProgramStats } from "../utils/filterResult";
+import {
+  buildSubCallersMap,
+  computeProgramStats,
+  isProgramSoloActive,
+} from "../utils/filterResult";
 
 export type BottomTab = "cycle" | "problems" | "modal" | "macros";
 
@@ -95,14 +99,27 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
       .map((prog) => statsMap.get(prog))
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
   }, [baseFullResult, allPrograms]);
+  const subCallersMap = useMemo(
+    () => buildSubCallersMap(baseFullResult?.programSubCalls),
+    [baseFullResult?.programSubCalls],
+  );
   const grandTotalTimeSec = Math.max(
     programSummaries.reduce((acc, s) => acc + s.timeSec, 0),
     0.001,
   );
-  const soloProgSummary =
-    hasMultiPrograms && activePrograms.length === 1
-      ? programSummaries.find((s) => s.programNumber === activePrograms[0]) ?? null
-      : null;
+  const soloProgSummary = useMemo(() => {
+    if (!hasMultiPrograms || hiddenPrograms.length === 0) return null;
+    return (
+      programSummaries.find((s) =>
+        isProgramSoloActive(
+          allPrograms,
+          hiddenPrograms,
+          s.programNumber,
+          baseFullResult?.programSubCalls,
+        ),
+      ) ?? null
+    );
+  }, [hasMultiPrograms, hiddenPrograms, programSummaries, allPrograms, baseFullResult?.programSubCalls]);
 
   const totalSec = Math.max(ct?.totalTimeSec ?? 0, 0.001);
   const cutPct = ((ct?.cutTimeSec ?? 0) / totalSec) * 100;
@@ -258,6 +275,12 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                         <span className="font-mono font-semibold text-[#dcdcaa]">
                           {soloProgSummary.programNumber}
                         </span>
+                        {(baseFullResult?.programSubCalls?.[soloProgSummary.programNumber]?.length ?? 0) >
+                          0 && (
+                          <span className="ml-1.5 px-1 py-0 rounded bg-[#0c4a6e]/65 border border-[#38bdf8]/45 font-mono text-[9.5px] text-[#7dd3fc]">
+                            +SUB {baseFullResult?.programSubCalls?.[soloProgSummary.programNumber]?.length}件
+                          </span>
+                        )}
                         {soloProgSummary.comment && (
                           <span className="text-[#94a3b8] ml-1.5">
                             ({soloProgSummary.comment})
@@ -463,7 +486,16 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                         <tbody>
                           {programSummaries.map((p) => {
                             const visible = !hiddenSet.has(p.programNumber);
-                            const isSolo = visible && activePrograms.length === 1;
+                            const isSolo = isProgramSoloActive(
+                              allPrograms,
+                              hiddenPrograms,
+                              p.programNumber,
+                              baseFullResult?.programSubCalls,
+                            );
+                            const callers = subCallersMap.get(p.programNumber);
+                            const isSubProgram = Boolean(callers && callers.size > 0);
+                            const calledSubs =
+                              baseFullResult?.programSubCalls?.[p.programNumber] ?? [];
                             const isExpanded = Boolean(expandedPrograms[p.programNumber]);
                             const sharePct = Math.min(
                               100,
@@ -493,7 +525,9 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                                   title={
                                     isSolo
                                       ? "クリックで全プログラム表示へ戻す"
-                                      : `${p.programNumber} のみ単独表示して L${p.firstLine} へ頭出し`
+                                      : calledSubs.length > 0
+                                        ? `${p.programNumber} と呼出先サブプロ (${calledSubs.join(", ")}) を表示して L${p.firstLine} へ頭出し`
+                                        : `${p.programNumber} のみ単独表示して L${p.firstLine} へ頭出し`
                                   }
                                 >
                                   <td className="py-1.5 pl-1.5 pr-2 font-semibold text-[#dcdcaa] whitespace-nowrap align-top">
@@ -525,6 +559,14 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                                         <span className="w-4 inline-block" />
                                       )}
                                       <span>{p.programNumber}</span>
+                                      {isSubProgram && (
+                                        <span
+                                          className="px-1 py-0 rounded bg-[#0c4a6e]/65 border border-[#38bdf8]/45 font-mono text-[9px] text-[#7dd3fc] shrink-0"
+                                          title={`サブプログラム（呼出元: ${Array.from(callers!).join(", ")}）`}
+                                        >
+                                          SUB
+                                        </span>
+                                      )}
                                     </div>
                                   </td>
                                   <td className="py-1.5 pr-3 font-sans text-[#cbd5e1] truncate max-w-[180px] align-top">
