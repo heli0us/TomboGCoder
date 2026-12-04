@@ -499,6 +499,12 @@ pub struct ParseResult {
     pub extracted_tool_diameters: HashMap<u32, f64>,
     /// T番号のコメント抽出工具仕様（(T=1 DIA=10. NAME=EMS) 等）
     pub extracted_tools: HashMap<u32, ToolSpec>,
+    /// O番号ごとの D番号コメント抽出値（O番号 -> D番号 -> 直径mm）
+    #[serde(default)]
+    pub extracted_tool_diameters_by_program: HashMap<String, HashMap<u32, f64>>,
+    /// O番号ごとの T番号コメント抽出工具仕様（O番号 -> T番号 -> ToolSpec）
+    #[serde(default)]
+    pub extracted_tools_by_program: HashMap<String, HashMap<u32, ToolSpec>>,
     pub macro_variables: Vec<MacroVariableEntry>,
     pub expanded_block_count: usize,
     pub line_count: usize,

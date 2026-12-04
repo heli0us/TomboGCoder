@@ -280,6 +280,110 @@ fn write_text_file(
     Ok(())
 }
 
+/// 分割出力用：一括書き出しエントリ
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchWriteFileEntry {
+    file_name: String,
+    content: String,
+}
+
+/// 指定フォルダへ複数テキストファイルを一括書き出しする（NC分割ツール用・Shift-JIS / UTF-8 対応）
+#[tauri::command]
+fn write_text_files_batch(
+    dir_path: String,
+    files: Vec<BatchWriteFileEntry>,
+    encoding: Option<String>,
+) -> Result<Vec<String>, String> {
+    let base_dir = PathBuf::from(&dir_path);
+    fs::create_dir_all(&base_dir).map_err(|e| format!("出力先フォルダの作成エラー: {}", e))?;
+
+    let mut written_paths: Vec<String> = Vec::with_capacity(files.len());
+    for entry in files {
+        // パストラバーサル防止のため純粋なファイル名部分のみを採用
+        let safe_name = Path::new(&entry.file_name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("不正なファイル名です: {}", entry.file_name))?;
+        let target_path = base_dir.join(safe_name);
+        let bytes: Vec<u8> = match encoding.as_deref() {
+            Some("Shift-JIS") => {
+                let (encoded, _, _) = SHIFT_JIS.encode(&entry.content);
+                encoded.into_owned()
+            }
+            _ => entry.content.as_bytes().to_vec(),
+        };
+        fs::write(&target_path, &bytes)
+            .map_err(|e| format!("ファイル保存エラー ({}): {}", safe_name, e))?;
+        written_paths.push(target_path.to_string_lossy().to_string());
+    }
+    Ok(written_paths)
+}
+
+/// 指定フォルダ群から外部サブプログラムとして利用可能な O番号一覧（正規化済み "O1000" 等）を収集する
+#[tauri::command]
+fn scan_subprogram_numbers(dirs: Vec<String>) -> Result<Vec<String>, String> {
+    let mut found: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    for dir_str in dirs {
+        let dir = PathBuf::from(dir_str.trim());
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            // 1. ファイル名（拡張子なし）から O番号を抽出（例: O1234.nc, 1234.NC, O0100）
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                let s_trim = stem.trim();
+                let digits = s_trim
+                    .strip_prefix('O')
+                    .or_else(|| s_trim.strip_prefix('o'))
+                    .unwrap_or(s_trim);
+                if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(num) = digits.parse::<u32>() {
+                        found.insert(format!("O{}", num));
+                    }
+                }
+            }
+            // 2. ファイルサイズが小さいNCテキスト（2MB以下）は先頭付近の O番号宣言も確認
+            if let Ok(meta) = entry.metadata() {
+                if meta.len() <= 2 * 1024 * 1024 {
+                    if let Ok(bytes) = fs::read(&path) {
+                        let text = match std::str::from_utf8(&bytes) {
+                            Ok(s) => s.to_string(),
+                            Err(_) => SHIFT_JIS.decode(&bytes).0.into_owned(),
+                        };
+                        for line in text.lines() {
+                            let t = line.trim();
+                            if let Some(rest) = t.strip_prefix('O').or_else(|| t.strip_prefix('o')) {
+                                let num_part: String = rest
+                                    .chars()
+                                    .take_while(|c| c.is_ascii_digit())
+                                    .collect();
+                                if !num_part.is_empty() {
+                                    if let Ok(num) = num_part.parse::<u32>() {
+                                        found.insert(format!("O{}", num));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(found.into_iter().collect())
+}
+
 /// 指定ファイルを OS のファイルマネージャ（Finder / エクスプローラー等）で選択表示する
 #[tauri::command]
 fn reveal_in_file_manager(path: String) -> Result<(), String> {
@@ -608,6 +712,8 @@ pub fn run() {
             parse_nc_program,
             read_text_file,
             write_text_file,
+            write_text_files_batch,
+            scan_subprogram_numbers,
             reveal_in_file_manager,
             start_watch_file,
             stop_watch_file,
@@ -1246,6 +1352,105 @@ M30
                 .any(|d| d.code == "H_COMP_NOT_ACTIVE_ON_CUT"),
             "G49のまま切削時のH未適用警告が出ていません: {:?}",
             res.diagnostics
+        );
+    }
+
+    #[test]
+    fn test_g91_g28_then_g92_resets_z_coordinate_without_offset_bug() {
+        // ユーザー報告パターン: G91G28X0.Y0.Z0. -> G90X0.Y0. -> G92X0.Y0.Z0. で
+        // Z機械原点の仮高さ(100.0mm)が G92 オフセットに焼き込まれず、以降の Z 座標が正常になること
+        let nc = r#"%
+O1001
+G91G28X0.Y0.Z0.
+G90X0.Y0.
+G92X0.Y0.Z0.
+G90 G00 X10. Y20. Z20.
+G01 Z-5. F300.
+G01 X50. Y20. F600.
+G00 Z20.
+G91G28X0.Y0.Z0.
+G90X0.Y0.
+G92X0.Y0.Z0.
+G90 G00 X0. Y0. Z10.
+G01 Z-2. F200.
+M30
+%"#;
+        let cfg = MachineConfig::default();
+        let res = simulator::simulate_nc(nc, &cfg, None);
+
+        let cut1 = res
+            .program_segments
+            .iter()
+            .find(|s| s.raw_line.contains("Z-5."))
+            .expect("Z-5. セグメントが見つかりません");
+        assert!(
+            (cut1.end.z - (-5.0)).abs() < 1e-6,
+            "1回目の G92 後の Z-5. が +100mm ずれています: got {}",
+            cut1.end.z
+        );
+
+        let cut2 = res
+            .program_segments
+            .iter()
+            .find(|s| s.raw_line.contains("Z-2."))
+            .expect("Z-2. セグメントが見つかりません");
+        assert!(
+            (cut2.end.z - (-2.0)).abs() < 1e-6,
+            "2回目の G92 後の Z-2. がずれています: got {}",
+            cut2.end.z
+        );
+    }
+
+    #[test]
+    fn test_per_program_tool_auto_extraction_and_reload() {
+        // 複数O番号で同じT番号に異なる工具径・コメントが付いていても、O番号ごとに自動抽出＆切替されること
+        let nc = r#"%
+O1001 (FIRST PART)
+G90 G54 G00 X0. Y0. Z20.
+T01 M06 (T=1 DIA=16. NAME=ROUGH_EM16)
+G01 Z-2. F300.
+G01 X40. F600.
+M30
+O2002 (SECOND PART)
+G90 G54 G00 X0. Y0. Z20.
+T01 M06 (T=1 DIA=6. NAME=FINISH_EM6)
+G01 Z-2. F300.
+G01 X40. F600.
+M30
+%"#;
+        let cfg = MachineConfig::default();
+        let res = simulator::simulate_nc(nc, &cfg, None);
+
+        let o1_tools = res
+            .extracted_tools_by_program
+            .get("O1001")
+            .expect("O1001 の抽出工具が存在すること");
+        let o2_tools = res
+            .extracted_tools_by_program
+            .get("O2002")
+            .expect("O2002 の抽出工具が存在すること");
+        assert!((o1_tools[&1].diameter - 16.0).abs() < 1e-6);
+        assert!((o2_tools[&1].diameter - 6.0).abs() < 1e-6);
+
+        let seg_o1 = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.caller_program_number == "O1001" && s.raw_line.contains("X40."))
+            .unwrap();
+        let seg_o2 = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.caller_program_number == "O2002" && s.raw_line.contains("X40."))
+            .unwrap();
+        assert!(
+            (seg_o1.modal_state.tool_diameter - 16.0).abs() < 1e-6,
+            "O1001 の工具径が 16.0 であること: got {}",
+            seg_o1.modal_state.tool_diameter
+        );
+        assert!(
+            (seg_o2.modal_state.tool_diameter - 6.0).abs() < 1e-6,
+            "O2002 の工具径が 6.0 であること: got {}",
+            seg_o2.modal_state.tool_diameter
         );
     }
 }

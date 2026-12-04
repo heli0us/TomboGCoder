@@ -117,7 +117,11 @@ const clampNum = (v: unknown, min: number, max: number, fallback: number): numbe
   typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
 
 const isViewportBgTheme = (v: unknown): v is ViewportBgTheme =>
-  v === "dark_slate" || v === "deep_navy" || v === "pitch_black" || v === "cad_gray";
+  v === "dark_slate" ||
+  v === "deep_navy" ||
+  v === "pitch_black" ||
+  v === "cad_gray" ||
+  v === "light_cad";
 
 function normalizeSimReplaceRules(raw: unknown): SimReplaceRule[] {
   if (!Array.isArray(raw)) return [];
@@ -178,7 +182,7 @@ export function normalizeAppPreferences(raw: Partial<AppPreferences> | null | un
         ? p.enableZoomInertia
         : DEFAULT_APP_PREFERENCES.enableZoomInertia,
     zoomDamping: clampNum(p.zoomDamping, 0.04, 0.3, DEFAULT_APP_PREFERENCES.zoomDamping),
-    zoomSpeed: clampNum(p.zoomSpeed, 0.3, 3.0, DEFAULT_APP_PREFERENCES.zoomSpeed),
+    zoomSpeed: clampNum(p.zoomSpeed, 0.15, 6.0, DEFAULT_APP_PREFERENCES.zoomSpeed),
     invertZoom:
       typeof p.invertZoom === "boolean" ? p.invertZoom : DEFAULT_APP_PREFERENCES.invertZoom,
     zoomToCursor:
@@ -235,6 +239,19 @@ export function normalizeAppPreferences(raw: Partial<AppPreferences> | null | un
         : DEFAULT_APP_PREFERENCES.defaultWatchExternal,
     globalSimReplaceRules: normalizeSimReplaceRules(p.globalSimReplaceRules),
     topBarWidgets: normalizeTopBarWidgets(p.topBarWidgets),
+    uiTheme:
+      p.uiTheme === "dark" || p.uiTheme === "light" || p.uiTheme === "system"
+        ? p.uiTheme
+        : DEFAULT_APP_PREFERENCES.uiTheme,
+    uiScale: clampNum(p.uiScale, 0.8, 1.5, DEFAULT_APP_PREFERENCES.uiScale),
+    enableTabMode:
+      typeof p.enableTabMode === "boolean"
+        ? p.enableTabMode
+        : DEFAULT_APP_PREFERENCES.enableTabMode,
+    confirmCloseMultiTabs:
+      typeof p.confirmCloseMultiTabs === "boolean"
+        ? p.confirmCloseMultiTabs
+        : DEFAULT_APP_PREFERENCES.confirmCloseMultiTabs,
     autoCheckUpdate:
       typeof p.autoCheckUpdate === "boolean"
         ? p.autoCheckUpdate
@@ -247,6 +264,10 @@ export function normalizeAppPreferences(raw: Partial<AppPreferences> | null | un
       typeof p.extCsawEnabled === "boolean"
         ? p.extCsawEnabled
         : DEFAULT_APP_PREFERENCES.extCsawEnabled,
+    extNcMergeSplitEnabled:
+      typeof p.extNcMergeSplitEnabled === "boolean"
+        ? p.extNcMergeSplitEnabled
+        : DEFAULT_APP_PREFERENCES.extNcMergeSplitEnabled,
     functionKeys: (() => {
       const merged: FunctionKeyMap = { ...DEFAULT_FUNCTION_KEY_MAP };
       if (p.functionKeys && typeof p.functionKeys === "object") {

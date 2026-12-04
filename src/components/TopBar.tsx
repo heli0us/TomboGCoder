@@ -86,6 +86,8 @@ interface TopBarProps {
   topBarWidgets?: TopBarRightWidgets;
   csawExtensionEnabled?: boolean;
   onOpenCsawGenerator: () => void;
+  ncMergeSplitExtensionEnabled?: boolean;
+  onOpenNcMergeSplit?: () => void;
   // 表示系
   onToggleSidebar: () => void;
   onToggleEditor: () => void;
@@ -162,6 +164,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   topBarWidgets = DEFAULT_TOP_BAR_WIDGETS,
   csawExtensionEnabled = true,
   onOpenCsawGenerator,
+  ncMergeSplitExtensionEnabled = true,
+  onOpenNcMergeSplit,
   onToggleSidebar,
   onToggleEditor,
   onToggleBottom,
@@ -527,13 +531,21 @@ export const TopBar: React.FC<TopBarProps> = ({
                       label="正規表現置換ルール & 定型文パネル..."
                       onClick={onOpenEditToolsPanel}
                     />
-                    {csawExtensionEnabled && (
+                    {(csawExtensionEnabled || (ncMergeSplitExtensionEnabled && onOpenNcMergeSplit)) && (
                       <>
                         <MenuDivider />
-                        <MenuItem
-                          label="C-SAW Gコード生成 (拡張機能)..."
-                          onClick={onOpenCsawGenerator}
-                        />
+                        {csawExtensionEnabled && (
+                          <MenuItem
+                            label="C-SAW Gコード生成 (拡張機能)..."
+                            onClick={onOpenCsawGenerator}
+                          />
+                        )}
+                        {ncMergeSplitExtensionEnabled && onOpenNcMergeSplit && (
+                          <MenuItem
+                            label="NCファイル結合・分割ツール (拡張機能)..."
+                            onClick={onOpenNcMergeSplit}
+                          />
+                        )}
                       </>
                     )}
                   </div>

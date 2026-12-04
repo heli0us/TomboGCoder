@@ -55,6 +55,8 @@ struct SimState {
     local_offset: Point3,
     /// G92 シフト
     g92_offset: Point3,
+    /// Z軸が G28/G30（または初期状態）の仮機械原点(Z=100.0)に待機中か
+    z_at_machine_home: bool,
     /// モーダル移動 (0, 1, 2, 3)
     motion_mode: u8,
     plane: Plane,
@@ -103,6 +105,7 @@ impl SimState {
             work_offset: g54,
             local_offset: Point3::zero(),
             g92_offset: Point3::zero(),
+            z_at_machine_home: init_pos.is_none(),
             motion_mode: 0,
             plane: Plane::G17,
             absolute: true,
@@ -305,7 +308,7 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
         .iter()
         .any(|b| b.words.iter().any(|w| w.letter == 'M' && w.value.round() as u32 == 6));
 
-    // コメントから抽出した T番号 ToolSpec を組み立てる
+    // コメントから抽出した T番号 ToolSpec を組み立てる（全体およびO番号別）
     let mut extracted_tools: HashMap<u32, ToolSpec> = HashMap::new();
     for (&t_num, &dia) in &hints.tool_diameters {
         let comment = hints.tool_comments.get(&t_num).cloned().unwrap_or_default();
@@ -322,6 +325,39 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
                 name: comment,
             },
         );
+    }
+
+    let mut extracted_tools_by_program: HashMap<String, HashMap<u32, ToolSpec>> = HashMap::new();
+    let mut extracted_tool_diameters_by_program: HashMap<String, HashMap<u32, f64>> =
+        HashMap::new();
+    for (prog, p_hints) in &hints.by_program {
+        let mut prog_tools: HashMap<u32, ToolSpec> = HashMap::new();
+        for (&t_num, &dia) in &p_hints.tool_diameters {
+            let comment = p_hints
+                .tool_comments
+                .get(&t_num)
+                .cloned()
+                .unwrap_or_default();
+            let shape = p_hints
+                .tool_shapes
+                .get(&t_num)
+                .cloned()
+                .unwrap_or_else(|| guess_tool_shape(&comment));
+            prog_tools.insert(
+                t_num,
+                ToolSpec {
+                    diameter: dia,
+                    shape,
+                    name: comment,
+                },
+            );
+        }
+        if !prog_tools.is_empty() {
+            extracted_tools_by_program.insert(prog.clone(), prog_tools);
+        }
+        if !p_hints.d_diameters.is_empty() {
+            extracted_tool_diameters_by_program.insert(prog.clone(), p_hints.d_diameters.clone());
+        }
     }
 
     // 有効な T番号->ToolSpec マップ（config.tools が基本、auto_extract_diameter ONならコメント抽出を優先反映）
@@ -344,6 +380,33 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
         }
     }
 
+    // O番号ごとの有効工具・径マップ（シミュレーション中にO番号が切り替わると自動再装填する）
+    let mut effective_tools_by_program: HashMap<String, HashMap<u32, ToolSpec>> = HashMap::new();
+    let mut effective_diameters_by_program: HashMap<String, HashMap<u32, f64>> = HashMap::new();
+    for prog in hints.by_program.keys() {
+        let mut p_eff_tools = config.tools.clone();
+        if config.auto_extract_diameter {
+            if let Some(p_ext) = extracted_tools_by_program.get(prog) {
+                for (t_num, spec) in p_ext {
+                    p_eff_tools.insert(*t_num, spec.clone());
+                }
+            }
+        }
+        let mut p_eff_dias = config.tool_diameters.clone();
+        for (&t_num, spec) in &p_eff_tools {
+            p_eff_dias.entry(t_num).or_insert(spec.diameter);
+        }
+        if config.auto_extract_diameter {
+            if let Some(p_d) = extracted_tool_diameters_by_program.get(prog) {
+                for (&d_num, &dia) in p_d {
+                    p_eff_dias.insert(d_num, dia);
+                }
+            }
+        }
+        effective_tools_by_program.insert(prog.clone(), p_eff_tools);
+        effective_diameters_by_program.insert(prog.clone(), p_eff_dias);
+    }
+
     let mut state = SimState::new(config, hints.init_pos, has_m06);
     let mut program_segments: Vec<PathSegment> = Vec::new();
     let mut seg_id = 0usize;
@@ -360,11 +423,16 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
             continue;
         }
         if let Some(prog) = &block.program_number {
-            state.program_number = prog.clone();
-            state.caller_program_number = block
+            let next_caller = block
                 .caller_program_number
                 .clone()
                 .unwrap_or_else(|| prog.clone());
+            if next_caller != state.caller_program_number {
+                // O番号が切り替わったら前プログラムの動的コメント工具上書きをクリア
+                state.inline_tool_override = None;
+            }
+            state.program_number = prog.clone();
+            state.caller_program_number = next_caller;
             if detected_programs_set.insert(prog.clone()) {
                 detected_programs.push(prog.clone());
             }
@@ -391,12 +459,20 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
             continue;
         }
 
+        // 現在のメインO番号に紐づく自動抽出工具マップへ切り替え（未登録時はマシン基本設定を使用）
+        let cur_effective_tools = effective_tools_by_program
+            .get(&state.caller_program_number)
+            .unwrap_or(&effective_tools);
+        let cur_effective_diameters = effective_diameters_by_program
+            .get(&state.caller_program_number)
+            .unwrap_or(&effective_diameters);
+
         let seg_start_idx = program_segments.len();
         execute_block(
             block,
             config,
-            &effective_tools,
-            &effective_diameters,
+            cur_effective_tools,
+            cur_effective_diameters,
             &mut state,
             &mut program_segments,
             &mut seg_id,
@@ -405,6 +481,17 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
             &mut detected_h_numbers,
             &mut detected_d_numbers,
         );
+
+        // M02/M30（プログラム終了）でローカル・G92オフセットをリセットし、後続O番号への汚染を防止
+        let ends_program = block
+            .words
+            .iter()
+            .any(|w| w.letter == 'M' && matches!(w.value.round() as u32, 2 | 30));
+        if ends_program {
+            state.local_offset = Point3::zero();
+            state.g92_offset = Point3::zero();
+            state.inline_tool_override = None;
+        }
 
         // 工具交換後に G49 解除や新しい G43/G44 Hxx 指定がないまま切削に入った場合は警告
         if state.h_stale_after_tool_change && !state.warned_stale_h_for_tool {
@@ -469,6 +556,7 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
         &program_segments,
         config,
         &effective_diameters,
+        &effective_diameters_by_program,
         &mut diagnostics,
     );
 
@@ -522,6 +610,8 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
         program_metas,
         extracted_tool_diameters: extracted_d_only,
         extracted_tools,
+        extracted_tool_diameters_by_program,
+        extracted_tools_by_program,
         macro_variables: expanded.variables,
         expanded_block_count,
         line_count,
@@ -931,8 +1021,14 @@ fn execute_block(
                 state.pos.y - (y * scale + state.work_offset.y + state.local_offset.y);
         }
         if let Some(z) = z_val {
-            state.g92_offset.z =
-                state.pos.z - (z * scale + state.work_offset.z + state.local_offset.z);
+            if state.z_at_machine_home && z.abs() < EPS {
+                // G28/G30 機械原点復帰（または初期仮安全高さ Z=100.0）直後の G92 Z0. は
+                // 仮安全高さ +100.0mm をオフセットに焼き込まず、Z座標系シフトを正常にリセットする
+                state.g92_offset.z = 0.0;
+            } else {
+                state.g92_offset.z =
+                    state.pos.z - (z * scale + state.work_offset.z + state.local_offset.z);
+            }
         }
         return;
     }
@@ -1006,6 +1102,7 @@ fn execute_block(
         }
         if z_val.is_some() {
             home.z = 100.0; // Z機械原点（安全高さ想定）
+            state.z_at_machine_home = true;
         }
         if state.pos.distance_to(&home) > EPS {
             push_linear_segment(
@@ -1057,6 +1154,7 @@ fn execute_block(
             .or_else(|| k_val.map(|k| k.round().max(0.0) as u32))
             .unwrap_or(1);
         if (has_xy || canned_activated) && repeat > 0 {
+            state.z_at_machine_home = false;
             for _ in 0..repeat {
                 let hole_xy = compute_target(state, x_val, y_val, None, scale, false);
                 expand_canned_cycle(
@@ -1087,6 +1185,9 @@ fn execute_block(
 
     let start = state.pos;
     let end = compute_target(state, x_val, y_val, z_val, scale, is_g53);
+    if z_val.is_some() {
+        state.z_at_machine_home = false;
+    }
 
     match state.motion_mode {
         0 => {

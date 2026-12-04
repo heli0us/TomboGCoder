@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Box,
   Check,
+  Combine,
   Database,
   Disc3,
   Download,
@@ -13,6 +14,8 @@ import {
   Keyboard,
   LayoutGrid,
   Link2,
+  Monitor,
+  Moon,
   PlayCircle,
   Plus,
   Replace,
@@ -21,10 +24,12 @@ import {
   Settings,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Trash2,
   Type,
   Upload,
   X,
+  ZoomIn,
 } from "lucide-react";
 import pkg from "../../package.json";
 import {
@@ -51,6 +56,7 @@ import {
   type FunctionKeyAction,
   TOP_BAR_WIDGET_ITEMS,
   type TopBarRightWidgets,
+  type UiThemeMode,
   VIEWPORT_BG_PRESETS,
   VIEWPORT_FEEL_PRESETS,
   resolveEditorFontFamily,
@@ -86,6 +92,7 @@ interface SettingsModalProps {
   onCheckForUpdates: () => void;
   onOpenShortcuts: () => void;
   onOpenCsawGenerator: () => void;
+  onOpenNcMergeSplit?: () => void;
   onExportAllSettings: () => void;
   onImportAllSettings: () => void;
   onClose: () => void;
@@ -104,7 +111,7 @@ const CATEGORIES: ReadonlyArray<{
   { id: "editor", label: "エディタ・ファイル", desc: "フォント・折り返し", icon: FileCode2 },
   { id: "sim_replace", label: "グローバルSim置換", desc: "全マシン共通の解析置換", icon: Replace },
   { id: "shortcuts", label: "ファンクションキー", desc: "F1〜F12 割り当て", icon: Keyboard },
-  { id: "general", label: "一般・データ管理", desc: "右上表示・一括移行", icon: SlidersHorizontal },
+  { id: "general", label: "外観・一般・データ", desc: "テーマ・拡大率・タブ", icon: SlidersHorizontal },
 ];
 
 // dampingFactor (小さいほど強慣性) ⇔ UI 表示用 0..100% (大きいほど強慣性) 変換
@@ -273,6 +280,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCheckForUpdates,
   onOpenShortcuts,
   onOpenCsawGenerator,
+  onOpenNcMergeSplit,
   onExportAllSettings,
   onImportAllSettings,
   onClose,
@@ -531,6 +539,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
     } else {
       onUpdatePreferences({
+        uiTheme: DEFAULT_APP_PREFERENCES.uiTheme,
+        uiScale: DEFAULT_APP_PREFERENCES.uiScale,
+        enableTabMode: DEFAULT_APP_PREFERENCES.enableTabMode,
+        confirmCloseMultiTabs: DEFAULT_APP_PREFERENCES.confirmCloseMultiTabs,
         topBarWidgets: { ...DEFAULT_TOP_BAR_WIDGETS },
         autoCheckUpdate: DEFAULT_APP_PREFERENCES.autoCheckUpdate,
         singleInstance: DEFAULT_APP_PREFERENCES.singleInstance,
@@ -776,14 +788,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="space-y-2">
                     <SliderRow
                       title="ホイールズーム感度"
-                      description="1回のスクロールで拡大・縮小する倍率の強さ"
+                      description="1回のスクロールで拡大・縮小する倍率の強さ（0.15x の超精密〜6.0x の超高速まで調整可能）"
                       value={preferences.zoomSpeed}
-                      min={0.3}
-                      max={3.0}
+                      min={0.15}
+                      max={6.0}
                       step={0.05}
                       displayValue={`${preferences.zoomSpeed.toFixed(2)}x`}
-                      minLabel="ゆっくり (精密)"
-                      maxLabel="速い (ダイナミック)"
+                      minLabel="超精密 (0.15x)"
+                      maxLabel="超高速 (6.0x)"
                       isModified={
                         Math.abs(preferences.zoomSpeed - DEFAULT_APP_PREFERENCES.zoomSpeed) > 0.01
                       }
@@ -1592,13 +1604,139 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </section>
             )}
 
-            {/* ==================== 5. 一般・データ管理 ==================== */}
+            {/* ==================== 5. 外観・一般・データ管理 ==================== */}
             {showSection("general") && (
               <section className="space-y-3">
                 <h3 className="text-[12px] font-semibold text-[#7dd3fc] flex items-center gap-1.5">
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  一般・データ管理
+                  外観・一般・データ管理
                 </h3>
+
+                {/* 外観テーマ（ダーク / ライト / OS連動） */}
+                {matches("外観 テーマ ダーク ライト os 連動 色 モード 白 黒") && (
+                  <SettingRow
+                    title="UI カラーテーマ"
+                    description="アプリ全体の配色をダーク・ライト・OS設定に連動から選べます（3Dビュー背景は3D設定で個別に変更可能）"
+                  >
+                    <div className="inline-flex rounded-lg bg-[#14171f] border border-[#2d3342] p-0.5 text-[11px]">
+                      {(
+                        [
+                          { id: "dark" as UiThemeMode, label: "ダーク", Icon: Moon },
+                          { id: "light" as UiThemeMode, label: "ライト", Icon: Sun },
+                          { id: "system" as UiThemeMode, label: "OS連動", Icon: Monitor },
+                        ] as const
+                      ).map(({ id, label, Icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => onUpdatePreferences({ uiTheme: id })}
+                          className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition-colors ${
+                            preferences.uiTheme === id
+                              ? "bg-[#0284c7] text-white font-medium"
+                              : "text-[#94a3b8] hover:text-white"
+                          }`}
+                        >
+                          <Icon className="w-3 h-3" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </SettingRow>
+                )}
+
+                {/* GUI 拡大率（表示倍率・老眼対策） */}
+                {matches("拡大率 ズーム 倍率 文字 サイズ 老眼 見やすい gui スケール 大きさ") && (
+                  <div className="py-2.5 px-3 rounded-lg bg-[#1d2029]/80 border border-[#2a2f3d] space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-medium text-[#e2e8f0] flex items-center gap-1.5">
+                          <ZoomIn className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                          <span>GUI 全体の拡大率（表示倍率）</span>
+                        </div>
+                        <div className="text-[10.5px] text-[#8b95a7] mt-0.5 leading-relaxed">
+                          文字・ボタン・メニューなど UI 全体の大きさを 80%〜150% で調整できます（高解像度モニターや老眼対策に便利）
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="px-2 py-0.5 rounded bg-[#14171f] border border-[#2f3646] font-mono text-[11px] text-[#7dd3fc] tabular-nums">
+                          {Math.round(preferences.uiScale * 100)}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdatePreferences({ uiScale: 1.0 })}
+                          disabled={Math.abs(preferences.uiScale - 1.0) < 0.01}
+                          title="100% (標準) に戻す"
+                          className={`p-1 rounded transition-colors ${
+                            Math.abs(preferences.uiScale - 1.0) >= 0.01
+                              ? "text-[#94a3b8] hover:text-white hover:bg-[#2b3140]"
+                              : "text-[#3f4656] cursor-default"
+                          }`}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.8}
+                      max={1.5}
+                      step={0.05}
+                      value={preferences.uiScale}
+                      onChange={(e) =>
+                        onUpdatePreferences({ uiScale: Number(Number(e.target.value).toFixed(2)) })
+                      }
+                      className="w-full h-1.5 accent-[#38bdf8] bg-[#2a3040] rounded-lg cursor-pointer"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {[0.85, 1.0, 1.1, 1.25, 1.4].map((scale) => {
+                          const active = Math.abs(preferences.uiScale - scale) < 0.01;
+                          return (
+                            <button
+                              key={scale}
+                              type="button"
+                              onClick={() => onUpdatePreferences({ uiScale: scale })}
+                              className={`px-2 py-0.5 rounded text-[10.5px] font-mono border transition-colors ${
+                                active
+                                  ? "bg-[#0284c7] border-[#38bdf8] text-white font-semibold"
+                                  : "bg-[#14171f] border-[#2c3242] text-[#94a3b8] hover:text-white hover:border-[#475569]"
+                              }`}
+                            >
+                              {Math.round(scale * 100)}%
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="text-[9.5px] text-[#6e7789]">80% 〜 150%</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* タブ動作設定（シングルモード / 複数タブ終了警告） */}
+                {matches("タブ シングル モード 複数 閉じる 終了 警告 確認") && (
+                  <div className="space-y-2">
+                    <SettingRow
+                      title="複数ファイル タブ機能を有効にする（OFF でシングルモード）"
+                      description="OFF にするとタブバーを非表示にし、常に 1 ファイルだけを開くシンプルなシングルモードで動作します"
+                    >
+                      <ToggleSwitch
+                        checked={preferences.enableTabMode}
+                        onChange={(v) => onUpdatePreferences({ enableTabMode: v })}
+                      />
+                    </SettingRow>
+                    <SettingRow
+                      title="複数タブを開いているとき終了前に警告を表示"
+                      description="2 個以上のタブが開いた状態でウィンドウを閉じる・アプリを終了する際に確認ダイアログを表示します"
+                      disabled={!preferences.enableTabMode}
+                    >
+                      <ToggleSwitch
+                        checked={preferences.confirmCloseMultiTabs}
+                        disabled={!preferences.enableTabMode}
+                        onChange={(v) => onUpdatePreferences({ confirmCloseMultiTabs: v })}
+                      />
+                    </SettingRow>
+                  </div>
+                )}
 
                 {/* タイトルバー右上の表示項目カスタマイズ */}
                 {matches(
@@ -1727,6 +1865,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <ToggleSwitch
                         checked={preferences.extCsawEnabled}
                         onChange={(v) => onUpdatePreferences({ extCsawEnabled: v })}
+                      />
+                    </div>
+                  </SettingRow>
+                )}
+
+                {matches("拡張 プラグイン 結合 分割 マージ スプリット nc o番号 サブプロ 文字数") && (
+                  <SettingRow
+                    title="拡張機能: NCファイル結合・分割ツール"
+                    description="本体から独立して複数NCの結合（容量・文字数・サブプロ欠損チェック付）やO番号単位の自動分割・コメント命名を行えます"
+                  >
+                    <div className="flex items-center gap-2">
+                      {preferences.extNcMergeSplitEnabled && onOpenNcMergeSplit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenNcMergeSplit();
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[11px] text-[#7dd3fc] hover:text-white flex items-center gap-1 transition-colors"
+                        >
+                          <Combine className="w-3 h-3" />
+                          開く
+                        </button>
+                      )}
+                      <ToggleSwitch
+                        checked={preferences.extNcMergeSplitEnabled}
+                        onChange={(v) => onUpdatePreferences({ extNcMergeSplitEnabled: v })}
                       />
                     </div>
                   </SettingRow>

@@ -22,6 +22,19 @@ pub struct NcBlock {
     pub comments: Vec<String>,
 }
 
+/// O番号単位のコメント抽出メタ情報
+#[derive(Debug, Default, Clone)]
+pub struct ProgramExtractedHints {
+    /// T番号 -> 工具直径 (mm)
+    pub tool_diameters: HashMap<u32, f64>,
+    /// T番号 -> ルール由来の工具形状 (endmill/ball/drill/chamfer/tap)
+    pub tool_shapes: HashMap<u32, String>,
+    /// D番号 -> 工具直径 (mm)
+    pub d_diameters: HashMap<u32, f64>,
+    /// T番号 -> コメント説明
+    pub tool_comments: HashMap<u32, String>,
+}
+
 /// コメントから自動抽出したメタ情報（INIT / T= / D= OFFSET= 形式含む）
 #[derive(Debug, Default)]
 pub struct ExtractedHints {
@@ -33,6 +46,8 @@ pub struct ExtractedHints {
     pub d_diameters: HashMap<u32, f64>,
     /// T番号 -> コメント説明
     pub tool_comments: HashMap<u32, String>,
+    /// O番号単位の抽出結果（呼び出し元メインO番号別）
+    pub by_program: HashMap<String, ProgramExtractedHints>,
     /// (INIT=X..Y..Z..) 初期位置
     pub init_pos: Option<Point3>,
 }
@@ -419,8 +434,22 @@ pub fn collect_comment_hints(
     let use_atc_spindle = matches!(mode, ToolChangeMode::Auto | ToolChangeMode::AtcSpindle);
     // M06T1XX でATC装着されてから M05 で終了するまで、主軸T01等のコメントをそのATC工具番号へ紐付ける
     let mut active_atc_tool: Option<u32> = None;
+    // 現在のメインO番号（O番号単位の工具抽出用）
+    let mut cur_prog = "MAIN".to_string();
 
     for block in blocks {
+        if let Some(prog) = block
+            .caller_program_number
+            .as_ref()
+            .or(block.program_number.as_ref())
+        {
+            if *prog != cur_prog {
+                cur_prog = prog.clone();
+                // 別のO番号へ切り替わったら前プログラムの工具文脈をリセット
+                current_tool = None;
+                active_atc_tool = None;
+            }
+        }
         let mut block_has_m06 = false;
         let mut block_has_m05 = false;
         let mut block_t_num: Option<u32> = None;
@@ -492,6 +521,12 @@ pub fn collect_comment_hints(
                         let d_num = d_num_f.round().max(0.0) as u32;
                         if d_num > 0 && off_val >= 0.0 {
                             hints.d_diameters.insert(d_num, off_val * 2.0);
+                            hints
+                                .by_program
+                                .entry(cur_prog.clone())
+                                .or_default()
+                                .d_diameters
+                                .insert(d_num, off_val * 2.0);
                             continue;
                         }
                     }
@@ -534,15 +569,23 @@ pub fn collect_comment_hints(
 
             if let Some(t) = target_tool {
                 if t > 0 {
+                    let prog_hints = hints.by_program.entry(cur_prog.clone()).or_default();
                     if let Some((dia, shape_opt)) = extract_tool_spec_from_comment(c, rules) {
                         // 工具径が抽出できたコメントを工具名として優先登録（事前の一般コメントより優先）
                         hints.tool_comments.insert(t, c.clone());
                         hints.tool_diameters.entry(t).or_insert(dia);
+                        prog_hints.tool_comments.insert(t, c.clone());
+                        prog_hints.tool_diameters.entry(t).or_insert(dia);
                         if let Some(shape) = shape_opt {
-                            hints.tool_shapes.entry(t).or_insert(shape);
+                            hints.tool_shapes.entry(t).or_insert(shape.clone());
+                            prog_hints.tool_shapes.entry(t).or_insert(shape);
                         }
                     } else {
                         hints.tool_comments.entry(t).or_insert_with(|| c.clone());
+                        prog_hints
+                            .tool_comments
+                            .entry(t)
+                            .or_insert_with(|| c.clone());
                     }
                 }
             }

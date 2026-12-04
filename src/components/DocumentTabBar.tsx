@@ -41,6 +41,7 @@ interface DocumentTabBarProps {
   onRevealTabInFolder: (tabId: string) => void;
   onNewTab: () => void;
   onOpenFile: () => void;
+  onReorderTabs?: (fromIndex: number, toIndex: number) => void;
 }
 
 interface ContextMenuState {
@@ -117,10 +118,18 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
   onRevealTabInFolder,
   onNewTab,
   onOpenFile,
+  onReorderTabs,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const suppressClickRef = useRef(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [dragState, setDragState] = useState<{
+    tabId: string;
+    fromIndex: number;
+    overIndex: number;
+  } | null>(null);
 
   const modKey = isMac ? "⌘" : "Ctrl+";
   const revealLabel = isMac ? "Finder で表示" : "エクスプローラーで表示";
@@ -131,6 +140,80 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
     if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
       el.scrollLeft += e.deltaY;
     }
+  };
+
+  /** Pointer Events によるタブ横ドラッグ並び替え（HTML5 D&D を使わず Tauri ファイルドロップと完全非競合） */
+  const handleTabPointerDown = (e: React.PointerEvent<HTMLDivElement>, tabId: string, fromIndex: number) => {
+    if (e.button !== 0 || !onReorderTabs || tabs.length < 2) return;
+    // 閉じるボタンのクリックはドラッグ開始しない
+    if ((e.target as HTMLElement | null)?.closest("button")) return;
+
+    const startX = e.clientX;
+    let dragging = false;
+    let latestOver = fromIndex;
+
+    const calcOverIndex = (clientX: number): number => {
+      for (let i = 0; i < tabs.length; i++) {
+        const el = tabRefs.current.get(tabs[i].id);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const midX = rect.left + rect.width / 2;
+        if (clientX < midX) {
+          return i;
+        }
+      }
+      return tabs.length - 1;
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientX - startX) < 5) return;
+        dragging = true;
+        suppressClickRef.current = true;
+        setContextMenu(null);
+      }
+      // 端付近へドラッグ中はタブバーを自動横スクロール
+      const scroller = scrollRef.current;
+      if (scroller) {
+        const sRect = scroller.getBoundingClientRect();
+        if (ev.clientX < sRect.left + 28) scroller.scrollLeft -= 12;
+        else if (ev.clientX > sRect.right - 28) scroller.scrollLeft += 12;
+      }
+      const nextOver = calcOverIndex(ev.clientX);
+      if (nextOver !== latestOver || dragging) {
+        latestOver = nextOver;
+        setDragState({ tabId, fromIndex, overIndex: nextOver });
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+    };
+
+    const onPointerUp = () => {
+      cleanup();
+      if (dragging) {
+        setDragState(null);
+        if (latestOver !== fromIndex) {
+          onReorderTabs(fromIndex, latestOver);
+        }
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      }
+    };
+
+    const onPointerCancel = () => {
+      cleanup();
+      setDragState(null);
+      suppressClickRef.current = false;
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
   };
 
   // メニュー外クリック・Escape・リサイズでコンテキストメニューを閉じる
@@ -185,10 +268,16 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
 
   return (
     <div className="h-8 bg-[#181818] border-b border-[#2b2b2b] flex items-stretch select-none shrink-0 min-w-0">
-      {/* タブ一覧（横スクロール対応・余白右クリックメニュー対応） */}
+      {/* タブ一覧（横スクロール対応・中クリックのオートスクロール抑止・余白右クリックメニュー対応） */}
       <div
         ref={scrollRef}
         onWheel={handleWheel}
+        onMouseDown={(e) => {
+          // 横スクロール可能時のホイール押し込み（中クリック）によるブラウザのオートスクロールモード発動を防止
+          if (e.button === 1) {
+            e.preventDefault();
+          }
+        }}
         onContextMenu={(e) => {
           // 個別タブではなくタブバーの余白で右クリックした場合
           e.preventDefault();
@@ -197,9 +286,18 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
         className="flex-1 flex items-stretch overflow-x-auto overflow-y-hidden min-w-0"
         style={{ scrollbarWidth: "none" }}
       >
-        {tabs.map((tab) => {
+        {tabs.map((tab, tabIdx) => {
           const active = tab.id === activeTabId;
           const isMenuTarget = contextMenu?.kind === "tab" && contextMenu.tabId === tab.id;
+          const isDraggingThis = dragState?.tabId === tab.id;
+          const showDropBefore =
+            dragState !== null &&
+            dragState.overIndex === tabIdx &&
+            dragState.fromIndex > tabIdx;
+          const showDropAfter =
+            dragState !== null &&
+            dragState.overIndex === tabIdx &&
+            dragState.fromIndex < tabIdx;
           const tooltip = [
             tab.filePath ?? tab.fileName,
             `(${tab.encoding})`,
@@ -211,7 +309,22 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
           return (
             <div
               key={tab.id}
-              onClick={() => onSelectTab(tab.id)}
+              ref={(el) => {
+                if (el) tabRefs.current.set(tab.id, el);
+                else tabRefs.current.delete(tab.id);
+              }}
+              onPointerDown={(e) => handleTabPointerDown(e, tab.id, tabIdx)}
+              onMouseDown={(e) => {
+                // 中クリック時にオートスクロールモードへ移行するのを確実に防止
+                if (e.button === 1) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }
+              }}
+              onClick={() => {
+                if (suppressClickRef.current) return;
+                onSelectTab(tab.id);
+              }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -220,11 +333,14 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
               onAuxClick={(e) => {
                 if (e.button === 1) {
                   e.preventDefault();
+                  e.stopPropagation();
                   onCloseTab(tab.id);
                 }
               }}
               title={tooltip}
-              className={`group relative flex items-center gap-1.5 pl-2.5 pr-1.5 min-w-[110px] max-w-[210px] border-r border-[#2b2b2b] cursor-pointer transition-colors shrink-0 ${
+              className={`group relative flex items-center gap-1.5 pl-2.5 pr-1.5 min-w-[110px] max-w-[210px] border-r border-[#2b2b2b] transition-colors shrink-0 ${
+                dragState ? "cursor-grabbing" : "cursor-pointer"
+              } ${isDraggingThis ? "opacity-45" : ""} ${
                 active
                   ? "bg-[#1f1f1f] text-white"
                   : isMenuTarget
@@ -232,6 +348,14 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
                     : "bg-[#181818] text-[#969696] hover:bg-[#222224] hover:text-[#e2e8f0]"
               }`}
             >
+              {/* D&D 並び替え時の挿入位置インジケータ */}
+              {showDropBefore && (
+                <span className="pointer-events-none absolute top-0 bottom-0 left-0 w-[2.5px] bg-[#38bdf8] z-20" />
+              )}
+              {showDropAfter && (
+                <span className="pointer-events-none absolute top-0 bottom-0 right-0 w-[2.5px] bg-[#38bdf8] z-20" />
+              )}
+
               {/* アクティブタブの上部アクセントバー */}
               {active && (
                 <span className="absolute top-0 left-0 right-0 h-[2px] bg-[#38bdf8]" />

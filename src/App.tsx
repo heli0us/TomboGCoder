@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   AlertCircle,
   Bug,
@@ -27,6 +28,7 @@ import { BottomPanel, type BottomTab } from "./components/BottomPanel";
 import { TopBar, type RecentFileEntry } from "./components/TopBar";
 import { StatusBar } from "./components/StatusBar";
 import {
+  ConfirmMultiTabCloseModal,
   DragHoverOverlay,
   DropActionModal,
   UnsavedChangesModal,
@@ -41,6 +43,7 @@ import {
   buildToastPayload,
 } from "./components/ToastContainer";
 import { CsawGeneratorModal } from "./extensions/csaw/CsawGeneratorModal";
+import { NcMergeSplitModal } from "./extensions/nc-merge-split/NcMergeSplitModal";
 import { UpdateModal, type UpdateModalState } from "./components/UpdateModal";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import {
@@ -182,6 +185,11 @@ export function App() {
     seq: number;
   } | null>(null);
   const [csawModalOpen, setCsawModalOpen] = useState<boolean>(false);
+  const [ncMergeSplitOpen, setNcMergeSplitOpen] = useState<boolean>(false);
+  const [multiTabClosePrompt, setMultiTabClosePrompt] = useState<{
+    tabCount: number;
+    dirtyCount: number;
+  } | null>(null);
   const [tomboMode, setTomboMode] = useState<boolean>(false);
   const logoClickRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
   const [appPreferences, setAppPreferences] = useState<AppPreferences>(() =>
@@ -229,6 +237,10 @@ export function App() {
   tabsRef.current = tabs;
   const activeTabIdRef = useRef<string | null>(activeTab?.id ?? null);
   activeTabIdRef.current = activeTab?.id ?? null;
+  const enableTabModeRef = useRef<boolean>(appPreferences.enableTabMode);
+  enableTabModeRef.current = appPreferences.enableTabMode;
+  const confirmCloseMultiTabsRef = useRef<boolean>(appPreferences.confirmCloseMultiTabs);
+  confirmCloseMultiTabsRef.current = appPreferences.confirmCloseMultiTabs;
 
   const updateTabById = useCallback(
     (tabId: string, updater: (tab: NcDocumentTab) => NcDocumentTab) => {
@@ -747,6 +759,39 @@ export function App() {
       .catch(() => {});
   }, [hasDocument, fileName, isDirty]);
 
+  // UI テーマ（ダーク / ライト / OS連動）を html[data-theme] へリアルタイム適用
+  useEffect(() => {
+    const mode = appPreferences.uiTheme;
+    const mq =
+      typeof window !== "undefined" && window.matchMedia
+        ? window.matchMedia("(prefers-color-scheme: light)")
+        : null;
+    const apply = () => {
+      const resolved =
+        mode === "light" ? "light" : mode === "dark" ? "dark" : mq?.matches ? "light" : "dark";
+      document.documentElement.dataset.theme = resolved;
+    };
+    apply();
+    if (mode === "system" && mq) {
+      mq.addEventListener("change", apply);
+      return () => mq.removeEventListener("change", apply);
+    }
+  }, [appPreferences.uiTheme]);
+
+  // GUI 拡大率（表示倍率・老眼対策）を WebView ズーム（ブラウザ時は CSS zoom）へ適用
+  useEffect(() => {
+    const scale = Math.min(1.5, Math.max(0.8, appPreferences.uiScale));
+    if (isTauriRuntime()) {
+      getCurrentWebview()
+        .setZoom(scale)
+        .catch(() => {
+          document.documentElement.style.zoom = String(scale);
+        });
+    } else {
+      document.documentElement.style.zoom = String(scale);
+    }
+  }, [appPreferences.uiScale]);
+
   // 外部エディタ変更監視（現在アクティブタブのファイルパスを監視）
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -908,6 +953,24 @@ export function App() {
     }
   }, []);
 
+  const handleReorderTabs = useCallback((fromIndex: number, toIndex: number) => {
+    setTabs((prev) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  }, []);
+
   const applyOpenedFile = useCallback(
     (file: FileReadResult) => {
       const curId = activeTabIdRef.current;
@@ -916,51 +979,79 @@ export function App() {
         if (vs) tabViewStatesRef.current[curId] = vs;
       }
 
-      // すでに同じパスのタブが開いていれば重複作成せずそのタブへ切替
-      const existing = tabsRef.current.find((t) => t.filePath && t.filePath === file.path);
-      if (existing) {
+      const openAsSingleOrTab = () => {
+        // すでに同じパスのタブが開いていれば重複作成せずそのタブへ切替
+        const existing = tabsRef.current.find((t) => t.filePath && t.filePath === file.path);
+        if (existing) {
+          setIsPlaying(false);
+          setBreakReason(null);
+          setActiveTabId(existing.id);
+          if (existing.parseResult?.boundingBox.valid) {
+            setCameraCommand((c) => ({ preset: "fitAll", seq: (c?.seq ?? 0) + 1 }));
+          }
+          pushRecentFile(file.path, file.fileName);
+          showToast(`既に開いているタブへ切り替えました: ${file.fileName}`);
+          return;
+        }
+
+        const newId = `tab-${tabSeqRef.current++}`;
+        const newTab: NcDocumentTab = {
+          id: newId,
+          filePath: file.path,
+          fileName: file.fileName,
+          encoding: file.encoding,
+          savedEncoding: file.encoding,
+          source: file.content,
+          savedSource: file.content,
+          isDirty: false,
+          parseResult: null,
+          parsedSource: null,
+          parsedMachineConfig: null,
+          activeSegmentIndex: 0,
+          breakpoints: [],
+          hiddenPrograms: [],
+          hiddenTools: [],
+          hiddenHNumbers: [],
+          hiddenDNumbers: [],
+          openSeq: 1,
+        };
+        delete tabViewStatesRef.current[newId];
         setIsPlaying(false);
         setBreakReason(null);
-        setActiveTabId(existing.id);
-        if (existing.parseResult?.boundingBox.valid) {
-          setCameraCommand((c) => ({ preset: "fitAll", seq: (c?.seq ?? 0) + 1 }));
+        setEditorSelection({ from: 0, to: 0, lineNumber: 1, endLineNumber: 1, selectedChars: 0 });
+        if (!enableTabModeRef.current) {
+          // シングルモード：既存タブを差し替える
+          tabViewStatesRef.current = {};
+          setTabs([newTab]);
+        } else {
+          setTabs((prev) => [...prev, newTab]);
         }
+        setActiveTabId(newId);
+        pendingAutoFitRef.current = true;
         pushRecentFile(file.path, file.fileName);
-        showToast(`既に開いているタブへ切り替えました: ${file.fileName}`);
-        return;
+      };
+
+      // シングルモード時に未保存ドキュメントがある場合は保存確認してから差し替え
+      if (!enableTabModeRef.current) {
+        const dirtyTabs = tabsRef.current.filter((t) => t.isDirty);
+        if (dirtyTabs.length > 0) {
+          const label =
+            dirtyTabs.length === 1
+              ? dirtyTabs[0].fileName
+              : `${dirtyTabs[0].fileName} 他 ${dirtyTabs.length - 1} 件`;
+          setUnsavedPrompt({
+            fileName: label,
+            actionLabel: `「${file.fileName}」を開く`,
+            saveBeforeProceed: performSaveAllDirtyTabs,
+            proceed: openAsSingleOrTab,
+          });
+          return;
+        }
       }
 
-      const newId = `tab-${tabSeqRef.current++}`;
-      const newTab: NcDocumentTab = {
-        id: newId,
-        filePath: file.path,
-        fileName: file.fileName,
-        encoding: file.encoding,
-        savedEncoding: file.encoding,
-        source: file.content,
-        savedSource: file.content,
-        isDirty: false,
-        parseResult: null,
-        parsedSource: null,
-        parsedMachineConfig: null,
-        activeSegmentIndex: 0,
-        breakpoints: [],
-        hiddenPrograms: [],
-        hiddenTools: [],
-        hiddenHNumbers: [],
-        hiddenDNumbers: [],
-        openSeq: 1,
-      };
-      delete tabViewStatesRef.current[newId];
-      setIsPlaying(false);
-      setBreakReason(null);
-      setEditorSelection({ from: 0, to: 0, lineNumber: 1, endLineNumber: 1, selectedChars: 0 });
-      setTabs((prev) => [...prev, newTab]);
-      setActiveTabId(newId);
-      pendingAutoFitRef.current = true;
-      pushRecentFile(file.path, file.fileName);
+      openAsSingleOrTab();
     },
-    [pushRecentFile, showToast],
+    [pushRecentFile, showToast, performSaveAllDirtyTabs],
   );
 
   const handleOpenSecretTomboNc = useCallback(() => {
@@ -1047,48 +1138,79 @@ export function App() {
   }, [handleOpenSecretTomboNc, setActiveSegmentIndex, showToast]);
 
   const handleNewFile = useCallback(() => {
-    const curId = activeTabIdRef.current;
-    if (curId) {
-      const vs = ncEditorRef.current?.getViewState();
-      if (vs) tabViewStatesRef.current[curId] = vs;
-    }
-    const existingNames = new Set(tabsRef.current.map((t) => t.fileName));
-    let newName = "untitled.nc";
-    let seq = 2;
-    while (existingNames.has(newName)) {
-      newName = `untitled-${seq++}.nc`;
-    }
-    const newId = `tab-${tabSeqRef.current++}`;
-    const newTab: NcDocumentTab = {
-      id: newId,
-      filePath: null,
-      fileName: newName,
-      encoding: appPreferences.defaultEncoding,
-      savedEncoding: appPreferences.defaultEncoding,
-      source: NEW_NC_TEMPLATE,
-      savedSource: NEW_NC_TEMPLATE,
-      isDirty: false,
-      parseResult: null,
-      parsedSource: null,
-      parsedMachineConfig: null,
-      activeSegmentIndex: 0,
-      breakpoints: [],
-      hiddenPrograms: [],
-      hiddenTools: [],
-      hiddenHNumbers: [],
-      hiddenDNumbers: [],
-      openSeq: 1,
+    const createDoc = () => {
+      const curId = activeTabIdRef.current;
+      if (curId) {
+        const vs = ncEditorRef.current?.getViewState();
+        if (vs) tabViewStatesRef.current[curId] = vs;
+      }
+      const existingNames = new Set(tabsRef.current.map((t) => t.fileName));
+      let newName = "untitled.nc";
+      if (enableTabModeRef.current) {
+        let seq = 2;
+        while (existingNames.has(newName)) {
+          newName = `untitled-${seq++}.nc`;
+        }
+      }
+      const newId = `tab-${tabSeqRef.current++}`;
+      const newTab: NcDocumentTab = {
+        id: newId,
+        filePath: null,
+        fileName: newName,
+        encoding: appPreferences.defaultEncoding,
+        savedEncoding: appPreferences.defaultEncoding,
+        source: NEW_NC_TEMPLATE,
+        savedSource: NEW_NC_TEMPLATE,
+        isDirty: false,
+        parseResult: null,
+        parsedSource: null,
+        parsedMachineConfig: null,
+        activeSegmentIndex: 0,
+        breakpoints: [],
+        hiddenPrograms: [],
+        hiddenTools: [],
+        hiddenHNumbers: [],
+        hiddenDNumbers: [],
+        openSeq: 1,
+      };
+      delete tabViewStatesRef.current[newId];
+      setIsPlaying(false);
+      setBreakReason(null);
+      setEditorSelection({ from: 0, to: 0, lineNumber: 1, endLineNumber: 1, selectedChars: 0 });
+      if (!enableTabModeRef.current) {
+        tabViewStatesRef.current = {};
+        setTabs([newTab]);
+      } else {
+        setTabs((prev) => [...prev, newTab]);
+      }
+      setActiveTabId(newId);
+      setEditorOpen(true);
+      pendingAutoFitRef.current = true;
+      showToast(
+        enableTabModeRef.current
+          ? `新しいタブを作成しました: ${newName}`
+          : `新規 NC プログラムを作成しました: ${newName}`,
+      );
     };
-    delete tabViewStatesRef.current[newId];
-    setIsPlaying(false);
-    setBreakReason(null);
-    setEditorSelection({ from: 0, to: 0, lineNumber: 1, endLineNumber: 1, selectedChars: 0 });
-    setTabs((prev) => [...prev, newTab]);
-    setActiveTabId(newId);
-    setEditorOpen(true);
-    pendingAutoFitRef.current = true;
-    showToast(`新しいタブを作成しました: ${newName}`);
-  }, [showToast, appPreferences.defaultEncoding]);
+
+    if (!enableTabModeRef.current) {
+      const dirtyTabs = tabsRef.current.filter((t) => t.isDirty);
+      if (dirtyTabs.length > 0) {
+        const label =
+          dirtyTabs.length === 1
+            ? dirtyTabs[0].fileName
+            : `${dirtyTabs[0].fileName} 他 ${dirtyTabs.length - 1} 件`;
+        setUnsavedPrompt({
+          fileName: label,
+          actionLabel: "新規 NC プログラムを作成",
+          saveBeforeProceed: performSaveAllDirtyTabs,
+          proceed: createDoc,
+        });
+        return;
+      }
+    }
+    createDoc();
+  }, [showToast, appPreferences.defaultEncoding, performSaveAllDirtyTabs]);
 
   const closeTabsImmediately = useCallback(
     (tabIds: string[], preferredActiveId?: string | null) => {
@@ -1391,7 +1513,7 @@ export function App() {
     }
   }, [editorOpen, showToast, setSource, setIsDirty]);
 
-  const requestQuitWithDirtyCheck = useCallback(() => {
+  const proceedQuitWithDirtyCheck = useCallback(() => {
     const dirtyTabs = tabsRef.current.filter((t) => t.isDirty);
     if (dirtyTabs.length === 0) {
       allowCloseRef.current = true;
@@ -1417,19 +1539,39 @@ export function App() {
     });
   }, [performSaveAllDirtyTabs]);
 
+  const requestQuitWithDirtyCheck = useCallback(() => {
+    // 複数タブが開いていて「複数タブ終了時の警告」が有効な場合は先に確認ダイアログを表示
+    if (
+      enableTabModeRef.current &&
+      confirmCloseMultiTabsRef.current &&
+      tabsRef.current.length > 1
+    ) {
+      setMultiTabClosePrompt({
+        tabCount: tabsRef.current.length,
+        dirtyCount: tabsRef.current.filter((t) => t.isDirty).length,
+      });
+      return;
+    }
+    proceedQuitWithDirtyCheck();
+  }, [proceedQuitWithDirtyCheck]);
+
   const handleQuitApp = useCallback(() => {
     if (!isTauriRuntime()) return;
     requestQuitWithDirtyCheck();
   }, [requestQuitWithDirtyCheck]);
 
-  // ウィンドウの × ボタン / Alt+F4 / Cmd+Q で閉じようとした際も全未保存タブを保護
+  // ウィンドウの × ボタン / Alt+F4 / Cmd+Q で閉じようとした際も全未保存タブ＆複数タブ警告を保護
   const requestQuitRef = useRef(requestQuitWithDirtyCheck);
   requestQuitRef.current = requestQuitWithDirtyCheck;
 
   useEffect(() => {
     if (!isTauriRuntime()) {
       const onBeforeUnload = (e: BeforeUnloadEvent) => {
-        if (tabsRef.current.some((t) => t.isDirty)) {
+        const shouldWarnMulti =
+          enableTabModeRef.current &&
+          confirmCloseMultiTabsRef.current &&
+          tabsRef.current.length > 1;
+        if (shouldWarnMulti || tabsRef.current.some((t) => t.isDirty)) {
           e.preventDefault();
         }
       };
@@ -1443,7 +1585,11 @@ export function App() {
     getCurrentWindow()
       .onCloseRequested((event) => {
         if (!active || allowCloseRef.current) return;
-        if (tabsRef.current.some((t) => t.isDirty)) {
+        const shouldWarnMulti =
+          enableTabModeRef.current &&
+          confirmCloseMultiTabsRef.current &&
+          tabsRef.current.length > 1;
+        if (shouldWarnMulti || tabsRef.current.some((t) => t.isDirty)) {
           event.preventDefault();
           requestQuitRef.current();
         }
@@ -2396,6 +2542,10 @@ export function App() {
           setHelpModal(null);
           return;
         }
+        if (multiTabClosePrompt) {
+          setMultiTabClosePrompt(null);
+          return;
+        }
         if (unsavedPrompt) {
           setUnsavedPrompt(null);
           return;
@@ -2406,6 +2556,47 @@ export function App() {
         }
       }
       const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "f" && !e.shiftKey && hasDocumentRef.current) {
+        if (
+          !settingsOpen &&
+          !helpModal &&
+          !csawModalOpen &&
+          !ncMergeSplitOpen &&
+          !unsavedPrompt &&
+          !pendingDrop &&
+          !multiTabClosePrompt
+        ) {
+          e.preventDefault();
+          const openReplace = isMac && e.altKey;
+          if (!editorOpen) {
+            setEditorOpen(true);
+            window.setTimeout(() => ncEditorRef.current?.openSearch(openReplace), 50);
+          } else {
+            ncEditorRef.current?.openSearch(openReplace);
+          }
+          return;
+        }
+      }
+      if (!isMac && mod && e.key.toLowerCase() === "h" && hasDocumentRef.current) {
+        if (
+          !settingsOpen &&
+          !helpModal &&
+          !csawModalOpen &&
+          !ncMergeSplitOpen &&
+          !unsavedPrompt &&
+          !pendingDrop &&
+          !multiTabClosePrompt
+        ) {
+          e.preventDefault();
+          if (!editorOpen) {
+            setEditorOpen(true);
+            window.setTimeout(() => ncEditorRef.current?.openSearch(true), 50);
+          } else {
+            ncEditorRef.current?.openSearch(true);
+          }
+          return;
+        }
+      }
       if (mod && e.key === ",") {
         e.preventDefault();
         setSettingsOpen((v) => !v);
@@ -2583,6 +2774,13 @@ export function App() {
               showToast("C-SAW 拡張機能は環境設定で無効になっています");
             }
             break;
+          case "open_nc_merge_split":
+            if (appPreferences.extNcMergeSplitEnabled) {
+              setNcMergeSplitOpen(true);
+            } else {
+              showToast("NCファイル結合・分割ツールは環境設定で無効になっています");
+            }
+            break;
         }
         return;
       }
@@ -2627,12 +2825,17 @@ export function App() {
     showToast,
     appPreferences.functionKeys,
     appPreferences.extCsawEnabled,
+    appPreferences.extNcMergeSplitEnabled,
     appPreferences.defaultMainView,
     appPreferences.defaultSub1View,
     appPreferences.defaultSub2View,
     appPreferences.defaultSub3View,
     effectiveResult,
+    editorOpen,
+    isMac,
     csawModalOpen,
+    ncMergeSplitOpen,
+    multiTabClosePrompt,
     settingsOpen,
     helpModal,
     unsavedPrompt,
@@ -2828,6 +3031,8 @@ export function App() {
         topBarWidgets={appPreferences.topBarWidgets}
         csawExtensionEnabled={appPreferences.extCsawEnabled}
         onOpenCsawGenerator={() => setCsawModalOpen(true)}
+        ncMergeSplitExtensionEnabled={appPreferences.extNcMergeSplitEnabled}
+        onOpenNcMergeSplit={() => setNcMergeSplitOpen(true)}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onToggleEditor={() => setEditorOpen((v) => !v)}
         onToggleBottom={() => setBottomCollapsed((v) => !v)}
@@ -2901,7 +3106,10 @@ export function App() {
         </div>
       )}
 
-      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      {/* スタート画面（3Dビューポート未表示時）の通知フォールバック */}
+      {!hasDocument && (
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} placement="global" />
+      )}
 
       {/* メインボディ */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -2978,6 +3186,9 @@ export function App() {
                   setSettingsInitialCategory("sim_replace");
                   setSettingsOpen(true);
                 }}
+                activeProgramNumber={
+                  activeSegment?.callerProgramNumber ?? activeSegment?.programNumber ?? null
+                }
                 editToolsSubTabReq={editToolsSubTabReq}
                 replaceBatches={replaceBatches}
                 onUpdateReplaceBatches={setReplaceBatches}
@@ -3029,28 +3240,31 @@ export function App() {
             />
           ) : (
             <>
-              {/* 複数ファイル切替タブバー（エディタ＆3Dビューポートをセットで切替） */}
-              <DocumentTabBar
-                tabs={tabs}
-                activeTabId={activeTab?.id ?? null}
-                isMac={isMac}
-                onSelectTab={handleSelectTab}
-                onCloseTab={handleCloseTab}
-                onCloseOtherTabs={handleCloseOtherTabs}
-                onCloseTabsToRight={handleCloseTabsToRight}
-                onCloseSavedTabs={handleCloseSavedTabs}
-                onCloseAllTabs={handleCloseAllTabs}
-                onSaveTab={handleSaveTabById}
-                onSaveTabAs={handleSaveTabAsById}
-                onReloadTabFromDisk={handleReloadTabFromDisk}
-                onRevertTabChanges={handleRevertTabChanges}
-                onDuplicateTab={handleDuplicateTab}
-                onCopyTabFileName={handleCopyTabFileName}
-                onCopyTabFilePath={handleCopyTabFilePath}
-                onRevealTabInFolder={handleRevealTabInFolder}
-                onNewTab={handleNewFile}
-                onOpenFile={handleOpenFile}
-              />
+              {/* 複数ファイル切替タブバー（シングルモード時は非表示） */}
+              {appPreferences.enableTabMode && (
+                <DocumentTabBar
+                  tabs={tabs}
+                  activeTabId={activeTab?.id ?? null}
+                  isMac={isMac}
+                  onSelectTab={handleSelectTab}
+                  onCloseTab={handleCloseTab}
+                  onCloseOtherTabs={handleCloseOtherTabs}
+                  onCloseTabsToRight={handleCloseTabsToRight}
+                  onCloseSavedTabs={handleCloseSavedTabs}
+                  onCloseAllTabs={handleCloseAllTabs}
+                  onSaveTab={handleSaveTabById}
+                  onSaveTabAs={handleSaveTabAsById}
+                  onReloadTabFromDisk={handleReloadTabFromDisk}
+                  onRevertTabChanges={handleRevertTabChanges}
+                  onDuplicateTab={handleDuplicateTab}
+                  onCopyTabFileName={handleCopyTabFileName}
+                  onCopyTabFilePath={handleCopyTabFilePath}
+                  onRevealTabInFolder={handleRevealTabInFolder}
+                  onNewTab={handleNewFile}
+                  onOpenFile={handleOpenFile}
+                  onReorderTabs={handleReorderTabs}
+                />
+              )}
 
               <div ref={splitContainerRef} className="flex-1 flex min-h-0 overflow-hidden">
             {/* 左ペイン：NCコードエディタ（ワンクリックで折りたたみ可能） */}
@@ -3233,6 +3447,8 @@ export function App() {
                 }}
                 isViewportMaximized={isViewportMaximized}
                 onToggleMaximizeViewport={handleToggleMaximizeViewport}
+                toasts={toasts}
+                onDismissToast={dismissToast}
                 cameraCommand={cameraCommand}
                 toggleMeasureSeq={toggleMeasureSeq}
                 tomboMode={tomboMode}
@@ -3302,10 +3518,26 @@ export function App() {
           droppedFile={pendingDrop.file}
           selectionInfo={pendingDrop.selection}
           editorOpen={editorOpen}
+          enableTabMode={appPreferences.enableTabMode}
           onOpenAsNew={handleDropOpenAsNew}
           onInsertAtSelection={handleDropInsertAtSelection}
           onAppendToEnd={handleDropAppendToEnd}
           onCancel={() => setPendingDrop(null)}
+        />
+      )}
+
+      {multiTabClosePrompt && (
+        <ConfirmMultiTabCloseModal
+          tabCount={multiTabClosePrompt.tabCount}
+          dirtyCount={multiTabClosePrompt.dirtyCount}
+          onConfirmClose={(disableWarning) => {
+            setMultiTabClosePrompt(null);
+            if (disableWarning) {
+              handleUpdateAppPreferences({ confirmCloseMultiTabs: false });
+            }
+            proceedQuitWithDirtyCheck();
+          }}
+          onCancel={() => setMultiTabClosePrompt(null)}
         />
       )}
 
@@ -3388,6 +3620,7 @@ export function App() {
         }}
         onOpenShortcuts={() => setHelpModal("shortcuts")}
         onOpenCsawGenerator={() => setCsawModalOpen(true)}
+        onOpenNcMergeSplit={() => setNcMergeSplitOpen(true)}
         onExportAllSettings={() => {
           void handleExportAllSettings();
         }}
@@ -3459,6 +3692,57 @@ export function App() {
           }
         }}
         onClose={() => setCsawModalOpen(false)}
+      />
+      <NcMergeSplitModal
+        open={ncMergeSplitOpen}
+        onClose={() => setNcMergeSplitOpen(false)}
+        currentDoc={
+          hasDocument
+            ? {
+                fileName,
+                filePath,
+                encoding,
+                content: source,
+              }
+            : null
+        }
+        subprogramDirs={activeMachineProfile.config.subprogramDirs}
+        onOpenMergedInNewTab={(mergedContent, suggestedName, mergedEncoding) => {
+          const newId = `tab-${tabSeqRef.current++}`;
+          const newTab: NcDocumentTab = {
+            id: newId,
+            filePath: null,
+            fileName: suggestedName,
+            encoding: mergedEncoding,
+            savedEncoding: mergedEncoding,
+            source: mergedContent,
+            savedSource: "",
+            isDirty: true,
+            parseResult: null,
+            parsedSource: null,
+            parsedMachineConfig: null,
+            activeSegmentIndex: 0,
+            breakpoints: [],
+            hiddenPrograms: [],
+            hiddenTools: [],
+            hiddenHNumbers: [],
+            hiddenDNumbers: [],
+            openSeq: 1,
+          };
+          setIsPlaying(false);
+          setBreakReason(null);
+          if (!enableTabModeRef.current) {
+            tabViewStatesRef.current = {};
+            setTabs([newTab]);
+          } else {
+            setTabs((prev) => [...prev, newTab]);
+          }
+          setActiveTabId(newId);
+          setEditorOpen(true);
+          pendingAutoFitRef.current = true;
+          showToast(`結合 NC を新規タブで開きました: ${suggestedName}`);
+        }}
+        onNotify={(msg) => showToast(msg)}
       />
       <UpdateModal
         open={updateModalOpen}

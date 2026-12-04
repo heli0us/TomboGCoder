@@ -60,6 +60,7 @@ pub fn apply_cutter_compensation(
     program_segments: &[PathSegment],
     config: &MachineConfig,
     effective_diameters: &HashMap<u32, f64>,
+    effective_diameters_by_program: &HashMap<String, HashMap<u32, f64>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<PathSegment> {
     let mut out: Vec<PathSegment> = Vec::with_capacity(program_segments.len());
@@ -99,11 +100,16 @@ pub fn apply_cutter_compensation(
             None
         };
 
+        let group_prog = &program_segments[group_start].caller_program_number;
+        let group_diameters = effective_diameters_by_program
+            .get(group_prog)
+            .unwrap_or(effective_diameters);
+
         process_comp_group(
             &program_segments[group_start..group_end],
             cancel_seg,
             config,
-            effective_diameters,
+            group_diameters,
             diagnostics,
             &mut out,
             &mut next_id,

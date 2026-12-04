@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -9,6 +9,7 @@ import {
   FolderPlus,
   Globe,
   Plus,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -42,6 +43,10 @@ interface MachineProfilePanelProps {
   onImportProfiles: () => void;
   globalSimRuleCount?: number;
   onOpenGlobalSimSettings?: () => void;
+  /** O番号フィルタで非表示になっている O番号一覧 */
+  hiddenPrograms?: string[];
+  /** シーク位置やカーソル位置で現在選択中の O番号 */
+  activeProgramNumber?: string | null;
 }
 
 function validateSimRegex(pattern: string, useRegex: boolean): string | null {
@@ -68,10 +73,17 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
   onImportProfiles,
   globalSimRuleCount = 0,
   onOpenGlobalSimSettings,
+  hiddenPrograms = [],
+  activeProgramNumber = null,
 }) => {
   const [subTab, setSubTab] = useState<"t" | "d" | "spec" | "sim">("t");
   const [newMachineName, setNewMachineName] = useState("");
   const [showCreateForm, setShowCreateForm] = useState(false);
+
+  // O番号別工具抽出・再装填のターゲット指定 ("auto" | "all" | O番号文字列)
+  const [toolProgMode, setToolProgMode] = useState<string>("auto");
+  const [onlyProgramTools, setOnlyProgramTools] = useState(false);
+  const [reloadNotice, setReloadNotice] = useState<string | null>(null);
 
   const [newTNum, setNewTNum] = useState("");
   const [newTDia, setNewTDia] = useState("10.0");
@@ -153,10 +165,152 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
     onUpdateActiveConfig({ ...config, simReplaceRules: next });
   };
 
+  // --- O番号別の工具抽出ソース解決 ---
+  const detectedPrograms = parseResult?.detectedPrograms ?? [];
+  const extractedByProg = parseResult?.extractedToolsByProgram ?? {};
+  const extractedDByProg = parseResult?.extractedToolDiametersByProgram ?? {};
+
+  // O番号ごとの使用工具番号（セグメントから集計）
+  const usedToolsByProg = useMemo(() => {
+    const map = new Map<string, Set<number>>();
+    if (!parseResult) return map;
+    for (const seg of parseResult.compensatedSegments) {
+      if (seg.toolNumber <= 0) continue;
+      const key = seg.callerProgramNumber || seg.programNumber;
+      let set = map.get(key);
+      if (!set) {
+        set = new Set<number>();
+        map.set(key, set);
+      }
+      set.add(seg.toolNumber);
+    }
+    return map;
+  }, [parseResult]);
+
+  // サブプロのみの O番号を除外したメイン O番号候補（存在すればそれを優先）
+  const subProgramSet = useMemo(() => {
+    const set = new Set<string>();
+    const calls = parseResult?.programSubCalls;
+    if (calls) {
+      for (const subs of Object.values(calls)) {
+        for (const s of subs) set.add(s);
+      }
+    }
+    return set;
+  }, [parseResult?.programSubCalls]);
+
+  const selectablePrograms = useMemo(() => {
+    const keys = new Set<string>();
+    for (const p of detectedPrograms) {
+      if (!subProgramSet.has(p)) keys.add(p);
+    }
+    for (const p of Object.keys(extractedByProg)) keys.add(p);
+    for (const p of Object.keys(extractedDByProg)) keys.add(p);
+    if (keys.size === 0) {
+      for (const p of detectedPrograms) keys.add(p);
+    }
+    return Array.from(keys);
+  }, [detectedPrograms, subProgramSet, extractedByProg, extractedDByProg]);
+
+  // フィルタにより 1 メイン O番号へ絞り込まれているか判定
+  const filteredSingleProgram = useMemo(() => {
+    if (hiddenPrograms.length === 0) return null;
+    const hiddenSet = new Set(hiddenPrograms);
+    const visibleMain = selectablePrograms.filter((p) => !hiddenSet.has(p));
+    return visibleMain.length === 1 ? visibleMain[0] : null;
+  }, [hiddenPrograms, selectablePrograms]);
+
+  // 実効ターゲット O番号（null = 全O番号統合）
+  const resolvedToolProg = useMemo((): { prog: string | null; reason: string } => {
+    if (toolProgMode === "all") {
+      return { prog: null, reason: "全O統合" };
+    }
+    if (toolProgMode !== "auto" && selectablePrograms.includes(toolProgMode)) {
+      return { prog: toolProgMode, reason: "手動選択" };
+    }
+    // auto モード：フィルタ単独表示 > 現在トレース/カーソルO番号 > 単一O番号 > 全体
+    if (filteredSingleProgram) {
+      return { prog: filteredSingleProgram, reason: "フィルタ連動" };
+    }
+    if (activeProgramNumber && selectablePrograms.includes(activeProgramNumber)) {
+      return { prog: activeProgramNumber, reason: "現在O連動" };
+    }
+    if (selectablePrograms.length === 1) {
+      return { prog: selectablePrograms[0], reason: "単独O" };
+    }
+    return { prog: null, reason: "全O統合" };
+  }, [toolProgMode, selectablePrograms, filteredSingleProgram, activeProgramNumber]);
+
+  // 対象 O番号に対応する抽出工具・抽出D径マップ
+  const activeExtractedTools: Record<number, ToolSpec> = useMemo(() => {
+    if (resolvedToolProg.prog && extractedByProg[resolvedToolProg.prog]) {
+      return extractedByProg[resolvedToolProg.prog];
+    }
+    if (resolvedToolProg.prog) {
+      return {};
+    }
+    return parseResult?.extractedTools ?? {};
+  }, [resolvedToolProg.prog, extractedByProg, parseResult?.extractedTools]);
+
+  const activeExtractedDiameters: Record<number, number> = useMemo(() => {
+    if (resolvedToolProg.prog && extractedDByProg[resolvedToolProg.prog]) {
+      return extractedDByProg[resolvedToolProg.prog];
+    }
+    if (resolvedToolProg.prog) {
+      return {};
+    }
+    return parseResult?.extractedToolDiameters ?? {};
+  }, [resolvedToolProg.prog, extractedDByProg, parseResult?.extractedToolDiameters]);
+
+  const activeProgUsedToolSet: Set<number> = useMemo(() => {
+    if (resolvedToolProg.prog) {
+      return usedToolsByProg.get(resolvedToolProg.prog) ?? new Set<number>();
+    }
+    return new Set(parseResult?.detectedTools ?? []);
+  }, [resolvedToolProg.prog, usedToolsByProg, parseResult?.detectedTools]);
+
+  const extractedToolCountForTarget = Object.keys(activeExtractedTools).length;
+  const extractedDCountForTarget = Object.keys(activeExtractedDiameters).length;
+
+  /** 選択中O番号の抽出工具（＋D径）をアクティブマシンの工具一覧へ再装填する */
+  const handleReloadToolsFromProgram = (replaceAll: boolean) => {
+    const extTools = activeExtractedTools;
+    const extDias = activeExtractedDiameters;
+    const toolEntries = Object.entries(extTools).filter(([k]) => Number(k) > 0);
+    const dEntries = Object.entries(extDias).filter(([k, v]) => Number(k) > 0 && Number.isFinite(v));
+    if (toolEntries.length === 0 && dEntries.length === 0) return;
+
+    const nextTools: Record<number, ToolSpec> = replaceAll ? {} : { ...config.tools };
+    const nextDiameters: Record<number, number> = replaceAll ? {} : { ...config.toolDiameters };
+
+    for (const [k, spec] of toolEntries) {
+      const tn = Number(k);
+      nextTools[tn] = { ...spec };
+      if (spec.diameter > 0 && nextDiameters[tn] === undefined) {
+        nextDiameters[tn] = spec.diameter;
+      }
+    }
+    for (const [k, dia] of dEntries) {
+      const dn = Number(k);
+      nextDiameters[dn] = dia;
+    }
+
+    onUpdateActiveConfig({
+      ...config,
+      tools: nextTools,
+      toolDiameters: nextDiameters,
+    });
+
+    const label = resolvedToolProg.prog ?? "全O番号";
+    const modeLabel = replaceAll ? "入替装填" : "再装填";
+    setReloadNotice(`${label} から T${toolEntries.length}本${dEntries.length > 0 ? ` / D${dEntries.length}件` : ""} を${modeLabel}`);
+    window.setTimeout(() => setReloadNotice(null), 3200);
+  };
+
   const setToolSpec = (tNum: number, patch: Partial<ToolSpec>) => {
     const baseTools: Record<number, ToolSpec> = { ...config.tools };
-    if (config.autoExtractDiameter && parseResult?.extractedTools) {
-      for (const [k, v] of Object.entries(parseResult.extractedTools)) {
+    if (config.autoExtractDiameter) {
+      for (const [k, v] of Object.entries(activeExtractedTools)) {
         const kn = Number(k);
         if (kn > 0) baseTools[kn] = { ...v };
       }
@@ -227,8 +381,8 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
 
   const setDiameter = (dNum: number, val: number) => {
     const baseDiameters: Record<number, number> = { ...config.toolDiameters };
-    if (config.autoExtractDiameter && parseResult?.extractedToolDiameters) {
-      for (const [k, v] of Object.entries(parseResult.extractedToolDiameters)) {
+    if (config.autoExtractDiameter) {
+      for (const [k, v] of Object.entries(activeExtractedDiameters)) {
         const kn = Number(k);
         if (kn > 0 && Number.isFinite(v)) baseDiameters[kn] = v;
       }
@@ -267,25 +421,30 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
     setConfirmClearD(false);
   };
 
-  const allTNumbers = Array.from(
-    new Set([
-      ...Object.keys(config.tools).map(Number),
-      ...(parseResult?.detectedTools ?? []),
-      ...Object.keys(parseResult?.extractedTools ?? {}).map(Number),
-    ]),
-  )
-    .filter((n) => n > 0)
-    .sort((a, b) => a - b);
+  const allTNumbers = useMemo(() => {
+    const baseSet = new Set<number>([
+      ...(onlyProgramTools && resolvedToolProg.prog
+        ? []
+        : Object.keys(config.tools).map(Number)),
+      ...Array.from(activeProgUsedToolSet),
+      ...Object.keys(activeExtractedTools).map(Number),
+    ]);
+    return Array.from(baseSet)
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+  }, [onlyProgramTools, resolvedToolProg.prog, config.tools, activeProgUsedToolSet, activeExtractedTools]);
 
-  const allDNumbers = Array.from(
-    new Set([
-      ...Object.keys(config.toolDiameters).map(Number),
-      ...(parseResult?.detectedDNumbers ?? []),
-      ...Object.keys(parseResult?.extractedToolDiameters ?? {}).map(Number),
-    ]),
-  )
-    .filter((n) => n > 0)
-    .sort((a, b) => a - b);
+  const allDNumbers = useMemo(() => {
+    return Array.from(
+      new Set([
+        ...Object.keys(config.toolDiameters).map(Number),
+        ...(parseResult?.detectedDNumbers ?? []),
+        ...Object.keys(activeExtractedDiameters).map(Number),
+      ]),
+    )
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+  }, [config.toolDiameters, parseResult?.detectedDNumbers, activeExtractedDiameters]);
 
   const handleCreate = () => {
     const trimmed = newMachineName.trim();
@@ -495,6 +654,89 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
               ))}
           </div>
 
+          {/* O番号別 工具自動抽出 & 再装填カード */}
+          {(selectablePrograms.length > 0 || extractedToolCountForTarget > 0) && (
+            <div className="bg-[#1e1e1e] border border-[#2f2f32] rounded-md p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[10px] font-semibold text-[#fbbf24] flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  O番号別 工具抽出・再装填
+                </span>
+                <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#252526] border border-[#3c3c3c] text-[#9cdcfe] font-mono">
+                  {resolvedToolProg.prog ?? "全O統合"} ({resolvedToolProg.reason})
+                </span>
+              </div>
+
+              {selectablePrograms.length > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={toolProgMode}
+                    onChange={(e) => setToolProgMode(e.target.value)}
+                    className="flex-1 min-w-0 bg-[#252526] border border-[#3c3c3c] rounded px-1.5 py-1 text-[10.5px] font-mono text-[#e2e8f0] focus:outline-none focus:border-[#0078d4]"
+                    title="工具自動抽出・一覧表示の対象にするO番号を選択"
+                  >
+                    <option value="auto">
+                      自動連動（フィルタ / 現在O優先）
+                    </option>
+                    <option value="all">全O番号 統合表示</option>
+                    {selectablePrograms.map((prog) => {
+                      const extCnt = Object.keys(extractedByProg[prog] ?? {}).length;
+                      const usedCnt = usedToolsByProg.get(prog)?.size ?? 0;
+                      const isCur = activeProgramNumber === prog;
+                      return (
+                        <option key={prog} value={prog}>
+                          {prog}
+                          {isCur ? " ★現在" : ""} (抽出{extCnt} / 使用{usedCnt})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => handleReloadToolsFromProgram(false)}
+                  disabled={extractedToolCountForTarget === 0 && extractedDCountForTarget === 0}
+                  className="flex-1 px-2 py-1 rounded bg-[#0078d4] hover:bg-[#1a8ad4] disabled:opacity-40 text-white text-[10.5px] font-semibold flex items-center justify-center gap-1 transition-colors"
+                  title="対象O番号のコメントから自動抽出した工具仕様をマシン設定へ上書き再装填します（未使用の登録工具は保持）"
+                >
+                  <RefreshCw className="w-3 h-3 shrink-0" />
+                  <span>
+                    {resolvedToolProg.prog ? `${resolvedToolProg.prog} から再装填` : "抽出工具を再装填"}
+                    {extractedToolCountForTarget > 0 ? ` (${extractedToolCountForTarget})` : ""}
+                  </span>
+                </button>
+                <button
+                  onClick={() => handleReloadToolsFromProgram(true)}
+                  disabled={extractedToolCountForTarget === 0}
+                  className="px-2 py-1 rounded bg-[#252526] hover:bg-[#323236] border border-[#3c3c3c] disabled:opacity-40 text-[#cbd5e1] text-[10.5px] shrink-0 transition-colors"
+                  title="マシンのT工具一覧をクリアし、このO番号から抽出した工具のみで完全に入替装填します"
+                >
+                  入替
+                </button>
+              </div>
+
+              {resolvedToolProg.prog && (
+                <label className="flex items-center gap-1.5 text-[10.5px] text-[#94a3b8] cursor-pointer pt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={onlyProgramTools}
+                    onChange={(e) => setOnlyProgramTools(e.target.checked)}
+                    className="accent-[#0078d4]"
+                  />
+                  <span>{resolvedToolProg.prog} で使用・抽出された工具のみ一覧表示</span>
+                </label>
+              )}
+
+              {reloadNotice && (
+                <div className="text-[10px] text-[#4ade80] font-mono bg-[#14532d]/30 border border-[#166534] rounded px-1.5 py-0.5">
+                  ✓ {reloadNotice}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* ATC参照方式 & コメント工具名からの自動抽出ルール */}
           <ToolCommentRulesSection config={config} onUpdateConfig={onUpdateActiveConfig} />
 
@@ -522,12 +764,12 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
             )}
             {allTNumbers.map((tNum) => {
               const manualSpec = config.tools[tNum];
-              const extractedSpec = parseResult?.extractedTools?.[tNum];
+              const extractedSpec = activeExtractedTools[tNum];
               const usingExtracted = config.autoExtractDiameter && extractedSpec !== undefined;
               const spec: ToolSpec = usingExtracted
                 ? extractedSpec
                 : (manualSpec ?? { diameter: 6.0, shape: "endmill", name: "" });
-              const isUsed = parseResult?.detectedTools.includes(tNum);
+              const isUsed = activeProgUsedToolSet.has(tNum);
               const canDelete = manualSpec !== undefined;
 
               return (
@@ -547,8 +789,16 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
                       />
                       <span>T{String(tNum).padStart(2, "0")}</span>
                       {usingExtracted && (
-                        <span title="NCコメントから自動抽出">
-                          <Sparkles className="w-3 h-3 text-[#fbbf24]" />
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[9.5px] px-1 py-0.2 rounded bg-[#fbbf24]/15 text-[#fbbf24] border border-[#fbbf24]/30"
+                          title={
+                            resolvedToolProg.prog
+                              ? `${resolvedToolProg.prog} のNCコメントから自動抽出`
+                              : "NCコメントから自動抽出"
+                          }
+                        >
+                          <Sparkles className="w-2.5 h-2.5" />
+                          {resolvedToolProg.prog ? resolvedToolProg.prog : "抽出"}
                         </span>
                       )}
                     </div>
@@ -732,7 +982,7 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
             )}
             {allDNumbers.map((dNum) => {
               const manualVal = config.toolDiameters[dNum];
-              const extractedVal = parseResult?.extractedToolDiameters[dNum];
+              const extractedVal = activeExtractedDiameters[dNum];
               const usingExtracted = config.autoExtractDiameter && extractedVal !== undefined;
               const effectiveVal = usingExtracted
                 ? extractedVal

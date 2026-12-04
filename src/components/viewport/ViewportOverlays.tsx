@@ -33,6 +33,7 @@ import {
   type MeasurementStats,
   ViewportTooltips,
 } from "./ViewportTooltips";
+import { ToastContainer, type ToastItem } from "../ToastContainer";
 
 export type { ActiveSnapHover, DroRefs, HoverInfo, MeasurementStats };
 
@@ -71,6 +72,9 @@ interface ViewportOverlaysProps {
   onToggleMaximizeViewport: () => void;
   onApplyCameraPreset: (preset: CameraPreset | "fit") => void;
   onResetViews: () => void;
+  /** 3Dビューポート右下のヘルプボタン左側に静かに表示するAutoCADコマンド風通知 */
+  toasts?: ToastItem[];
+  onDismissToast?: (id: number) => void;
 }
 
 const DRO_VISIBLE_STORAGE_KEY = "tombo_gcoder_show_dro_v1";
@@ -109,6 +113,8 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   onToggleMaximizeViewport,
   onApplyCameraPreset,
   onResetViews,
+  toasts = [],
+  onDismissToast,
 }) => {
   const [showDro, setShowDro] = useState<boolean>(() => loadSavedShowDro());
   const [helpOpen, setHelpOpen] = useState(false);
@@ -484,6 +490,11 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       />
 
       <MachineDroPanel visible={showDro} droRefs={droRefs} />
+
+      {/* 右下 ? ヘルプボタンの左側：AutoCAD コマンドライン風の控えめ通知 */}
+      {onDismissToast && toasts.length > 0 && (
+        <ToastContainer toasts={toasts} onDismiss={onDismissToast} placement="viewport" />
+      )}
 
       {/* 右下（トレースバー直上）：ミニマル ? 操作ヘルプボタン & ポップオーバー */}
       <div

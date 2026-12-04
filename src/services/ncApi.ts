@@ -119,6 +119,71 @@ export async function openNcFileDialog(): Promise<FileReadResult | null> {
   return readNcFileByPath(selected);
 }
 
+/** ネイティブファイル選択ダイアログから複数NCファイルをまとめて読み込む（結合・分割ツール用） */
+export async function openMultipleNcFilesDialog(
+  title = "NCプログラムを選択（複数可）",
+): Promise<FileReadResult[]> {
+  const selected = await open({
+    multiple: true,
+    title,
+    filters: [
+      {
+        name: "NC / DNC プログラム",
+        extensions: [
+          "nc",
+          "NC",
+          "dnc",
+          "DNC",
+          "tap",
+          "TAP",
+          "gcode",
+          "cnc",
+          "min",
+          "prg",
+          "iso",
+          "ISO",
+          "eia",
+          "EIA",
+          "txt",
+        ],
+      },
+      { name: "すべてのファイル", extensions: ["*"] },
+    ],
+  });
+
+  if (!selected) return [];
+  const paths = Array.isArray(selected) ? selected : [selected];
+  const results: FileReadResult[] = [];
+  for (const p of paths) {
+    try {
+      const res = await readNcFileByPath(p);
+      results.push(res);
+    } catch {
+      // 読み込み失敗ファイルはスキップ
+    }
+  }
+  return results;
+}
+
+/** 指定フォルダへ複数ファイルを一括書き出し（分割ツール用） */
+export async function writeTextFilesBatch(
+  dirPath: string,
+  files: Array<{ fileName: string; content: string }>,
+  encoding: "UTF-8" | "Shift-JIS" = "UTF-8",
+): Promise<string[]> {
+  return invoke<string[]>("write_text_files_batch", {
+    dirPath,
+    files,
+    encoding,
+  });
+}
+
+/** 指定フォルダ群から外部サブプログラムとして存在する O番号一覧を取得（結合ツール欠損チェック用） */
+export async function scanSubprogramNumbers(dirs: string[]): Promise<string[]> {
+  if (!isTauriRuntime() || dirs.length === 0) return [];
+  return invoke<string[]>("scan_subprogram_numbers", { dirs });
+}
+
 /** パス指定でNCファイルを読み込む（Shift-JIS / UTF-8自動判別） */
 export async function readNcFileByPath(path: string): Promise<FileReadResult> {
   return invoke<FileReadResult>("read_text_file", { path });

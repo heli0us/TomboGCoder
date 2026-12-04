@@ -34,6 +34,24 @@ export interface SearchScopeRange {
 /** 選択範囲内検索・置換のロック範囲を設定/解除する StateEffect */
 export const setSearchScopeEffect = StateEffect.define<SearchScopeRange | null>();
 
+/** 置換入力欄の表示/非表示（置換モード）を切り替える StateEffect */
+export const setSearchReplaceModeEffect = StateEffect.define<boolean>();
+
+/** 置換モードの開閉状態を保持する StateField（既定: false＝検索のみ1行） */
+export const searchReplaceModeField = StateField.define<boolean>({
+  create() {
+    return false;
+  },
+  update(val, tr) {
+    for (const eff of tr.effects) {
+      if (eff.is(setSearchReplaceModeEffect)) {
+        return eff.value;
+      }
+    }
+    return val;
+  },
+});
+
 const searchScopeMark = Decoration.mark({ class: "cm-search-scope" });
 const searchScopeLine = Decoration.line({ class: "cm-search-scope-line" });
 
@@ -152,11 +170,33 @@ function computeMatchStats(
   return { total, current, overflow };
 }
 
+/** 検索パネルの入力欄へ確実にフォーカスを当てる（パネル生成直後のフレームにも追従） */
+function focusSearchInput(view: EditorView, focusReplace = false): void {
+  const applyFocus = () => {
+    const selector = focusReplace
+      ? ".cm-search [data-replace-field]"
+      : ".cm-search [main-field]";
+    const target =
+      view.dom.querySelector<HTMLInputElement>(selector) ??
+      view.dom.querySelector<HTMLInputElement>(".cm-search [main-field]");
+    if (target) {
+      target.focus();
+      target.select();
+    }
+  };
+  applyFocus();
+  window.requestAnimationFrame(applyFocus);
+}
+
 /**
  * 複数行または長文を選択した状態で開いた場合は自動的に「選択範囲内」を ON にして検索パネルを開く。
  * 1行内の短い語句選択時は従来通り検索欄へ自動セットする。
  */
-export function openScopedSearchPanel(view: EditorView): boolean {
+export function openScopedSearchPanel(
+  view: EditorView,
+  options?: { openReplace?: boolean },
+): boolean {
+  const openReplace = options?.openReplace === true;
   const sel = view.state.selection.main;
   const isMultiLine =
     !sel.empty &&
@@ -167,37 +207,36 @@ export function openScopedSearchPanel(view: EditorView): boolean {
     const prev = getSearchQuery(view.state);
     const scope: SearchScopeRange = { from: sel.from, to: sel.to };
     openSearchPanel(view);
-    view.dispatch({
-      effects: [
-        setSearchScopeEffect.of(scope),
-        setSearchQuery.of(
-          buildScopedQuery(
-            {
-              search: prev.search,
-              replace: prev.replace,
-              caseSensitive: prev.caseSensitive,
-              regexp: prev.regexp,
-              wholeWord: prev.wholeWord,
-            },
-            true,
-          ),
+    const effects: StateEffect<unknown>[] = [
+      setSearchScopeEffect.of(scope),
+      setSearchQuery.of(
+        buildScopedQuery(
+          {
+            search: prev.search,
+            replace: prev.replace,
+            caseSensitive: prev.caseSensitive,
+            regexp: prev.regexp,
+            wholeWord: prev.wholeWord,
+          },
+          true,
         ),
-      ],
-    });
-    const input = view.dom.querySelector<HTMLInputElement>(".cm-search [main-field]");
-    if (input) {
-      input.focus();
-      input.select();
+      ),
+    ];
+    if (openReplace) {
+      effects.push(setSearchReplaceModeEffect.of(true));
     }
+    view.dispatch({ effects });
+    focusSearchInput(view, false);
     return true;
   }
 
   openSearchPanel(view);
   const activeScope = view.state.field(searchScopeField, false);
+  const effects: StateEffect<unknown>[] = [];
   if (activeScope) {
     const q = getSearchQuery(view.state);
-    view.dispatch({
-      effects: setSearchQuery.of(
+    effects.push(
+      setSearchQuery.of(
         buildScopedQuery(
           {
             search: q.search,
@@ -209,9 +248,22 @@ export function openScopedSearchPanel(view: EditorView): boolean {
           true,
         ),
       ),
-    });
+    );
   }
+  if (openReplace) {
+    effects.push(setSearchReplaceModeEffect.of(true));
+  }
+  if (effects.length > 0) {
+    view.dispatch({ effects });
+  }
+  const hasQuery = Boolean(getSearchQuery(view.state).search);
+  focusSearchInput(view, openReplace && hasQuery);
   return true;
+}
+
+/** 置換モードを展開した状態で検索パネルを開くショートカット用コマンド */
+export function openScopedReplacePanel(view: EditorView): boolean {
+  return openScopedSearchPanel(view, { openReplace: true });
 }
 
 /** SVG アイコン生成ヘルパー */
@@ -252,9 +304,28 @@ function createCustomSearchPanel(view: EditorView): Panel {
     }, ms);
   };
 
-  // --- 1行目：検索入力（右端にインライントグル Aa / W / .*）＋件数＋ナビ＋範囲＋閉じる ---
+  // --- 1行目：置換モードトグル＋検索入力（右端にインライントグル Aa / ab / .*）＋件数＋ナビ＋範囲＋閉じる ---
   const rowFind = document.createElement("div");
   rowFind.className = "cm-vsc-row";
+
+  const replaceToggleBtn = document.createElement("button");
+  replaceToggleBtn.type = "button";
+  replaceToggleBtn.tabIndex = -1;
+  replaceToggleBtn.className = "cm-vsc-icon-btn cm-vsc-replace-toggle";
+  replaceToggleBtn.title = "置換モードを切替 (Ctrl+H / ⌘⌥F)";
+  replaceToggleBtn.append(createSvgIcon('<path d="M6 4l4 4-4 4"/>', 12));
+  replaceToggleBtn.addEventListener("mousedown", (e) => e.preventDefault());
+  replaceToggleBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    const cur = view.state.field(searchReplaceModeField, false) ?? false;
+    const next = !cur;
+    view.dispatch({ effects: setSearchReplaceModeEffect.of(next) });
+    if (next) {
+      window.requestAnimationFrame(() => replaceInput.focus());
+    } else {
+      window.requestAnimationFrame(() => searchInput.focus());
+    }
+  });
 
   const findBox = document.createElement("div");
   findBox.className = "cm-vsc-input-wrap";
@@ -396,11 +467,11 @@ function createCustomSearchPanel(view: EditorView): Panel {
   const findActions = document.createElement("div");
   findActions.className = "cm-vsc-actions";
   findActions.append(countLabel, prevBtn, nextBtn, scopeBtn, closeBtn);
-  rowFind.append(findBox, findActions);
+  rowFind.append(replaceToggleBtn, findBox, findActions);
 
-  // --- 2行目：置換入力（検索欄と幅を揃える）＋ 置換 / 全置換 / 全選択 ---
+  // --- 2行目：置換入力（置換モード ON 時のみ表示）＋ 置換 / 全置換 / 全選択 ---
   const rowReplace = document.createElement("div");
-  rowReplace.className = "cm-vsc-row";
+  rowReplace.className = "cm-vsc-row cm-vsc-row-replace";
 
   const replaceBox = document.createElement("div");
   replaceBox.className = "cm-vsc-input-wrap";
@@ -409,6 +480,7 @@ function createCustomSearchPanel(view: EditorView): Panel {
   replaceInput.type = "text";
   replaceInput.className = "cm-vsc-input";
   replaceInput.placeholder = "置換後...";
+  replaceInput.setAttribute("data-replace-field", "true");
   replaceBox.append(replaceInput);
 
   const makeActionBtn = (
@@ -627,6 +699,11 @@ function createCustomSearchPanel(view: EditorView): Panel {
     replaceAllBtn.textContent = inScope ? "範囲全置換" : "全置換";
     replaceAllBtn.classList.toggle("is-scope", inScope);
 
+    const replaceMode = state.field(searchReplaceModeField, false) ?? false;
+    rowReplace.style.display = replaceMode ? "flex" : "none";
+    replaceToggleBtn.classList.toggle("is-open", replaceMode);
+    replaceToggleBtn.setAttribute("aria-expanded", String(replaceMode));
+
     if (!q.search) {
       countLabel.textContent = "";
       countLabel.classList.remove("is-zero", "is-invalid");
@@ -655,12 +732,27 @@ function createCustomSearchPanel(view: EditorView): Panel {
   return {
     dom,
     top: true,
+    mount() {
+      // パネルが開かれた直後に検索入力欄へ確実にフォーカスする
+      window.requestAnimationFrame(() => {
+        const replaceMode = view.state.field(searchReplaceModeField, false) ?? false;
+        const hasQuery = Boolean(getSearchQuery(view.state).search);
+        const target = replaceMode && hasQuery ? replaceInput : searchInput;
+        target.focus();
+        target.select();
+      });
+    },
     update(update: ViewUpdate) {
       if (
         update.docChanged ||
         update.selectionSet ||
         update.transactions.some((t) =>
-          t.effects.some((e) => e.is(setSearchQuery) || e.is(setSearchScopeEffect)),
+          t.effects.some(
+            (e) =>
+              e.is(setSearchQuery) ||
+              e.is(setSearchScopeEffect) ||
+              e.is(setSearchReplaceModeEffect),
+          ),
         )
       ) {
         syncFromState(update.state);
@@ -669,8 +761,15 @@ function createCustomSearchPanel(view: EditorView): Panel {
     destroy() {
       if (flashTimer !== null) window.clearTimeout(flashTimer);
       queueMicrotask(() => {
+        const effects: StateEffect<unknown>[] = [];
         if (view.state.field(searchScopeField, false)) {
-          view.dispatch({ effects: setSearchScopeEffect.of(null) });
+          effects.push(setSearchScopeEffect.of(null));
+        }
+        if (view.state.field(searchReplaceModeField, false)) {
+          effects.push(setSearchReplaceModeEffect.of(false));
+        }
+        if (effects.length > 0) {
+          view.dispatch({ effects });
         }
       });
     },
@@ -681,6 +780,7 @@ function createCustomSearchPanel(view: EditorView): Panel {
 export function scopedSearchExtension(): Extension {
   return [
     searchScopeField,
+    searchReplaceModeField,
     search({
       top: true,
       createPanel: createCustomSearchPanel,

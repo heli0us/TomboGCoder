@@ -1,6 +1,13 @@
 import type { SimReplaceRule } from "./nc";
 
-export type ViewportBgTheme = "dark_slate" | "deep_navy" | "pitch_black" | "cad_gray";
+export type UiThemeMode = "dark" | "light" | "system";
+
+export type ViewportBgTheme =
+  | "dark_slate"
+  | "deep_navy"
+  | "pitch_black"
+  | "cad_gray"
+  | "light_cad";
 
 /** タイトルバー右上のクイック操作ウィジェット表示設定 */
 export interface TopBarRightWidgets {
@@ -225,7 +232,8 @@ export type FunctionKeyAction =
   | "toggle_sidebar"
   | "toggle_bottom"
   | "toggle_maximize_viewport"
-  | "open_csaw";
+  | "open_csaw"
+  | "open_nc_merge_split";
 
 export type FunctionKeyMap = Record<FunctionKey, FunctionKeyAction>;
 
@@ -257,6 +265,7 @@ export const FUNCTION_KEY_ACTION_OPTIONS: ReadonlyArray<{
   { value: "toggle_bottom", label: "下部パネル表示切替", group: "画面レイアウト" },
   { value: "toggle_maximize_viewport", label: "3Dビュー全画面表示切替", group: "画面レイアウト" },
   { value: "open_csaw", label: "C-SAW Gコード生成 (拡張機能) を開く", group: "拡張機能" },
+  { value: "open_nc_merge_split", label: "NCファイル結合・分割ツール (拡張機能) を開く", group: "拡張機能" },
 ];
 
 export const DEFAULT_FUNCTION_KEY_MAP: FunctionKeyMap = {
@@ -324,10 +333,20 @@ export interface AppPreferences {
   // タイトルバー右上の表示項目カスタマイズ
   topBarWidgets: TopBarRightWidgets;
 
+  // 外観・表示倍率・タブ設定
+  uiTheme: UiThemeMode;
+  /** GUI 全体の拡大率 (0.80 〜 1.50、既定 1.0) */
+  uiScale: number;
+  /** 複数ファイルタブバーを有効にするか（false でシングルモード） */
+  enableTabMode: boolean;
+  /** 複数タブを開いている状態でウィンドウを閉じる際に警告を表示するか */
+  confirmCloseMultiTabs: boolean;
+
   // 一般・システム・拡張機能
   autoCheckUpdate: boolean;
   singleInstance: boolean;
   extCsawEnabled: boolean;
+  extNcMergeSplitEnabled: boolean;
   functionKeys: FunctionKeyMap;
 }
 
@@ -361,9 +380,15 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   globalSimReplaceRules: [],
   topBarWidgets: { ...DEFAULT_TOP_BAR_WIDGETS },
 
+  uiTheme: "dark",
+  uiScale: 1.0,
+  enableTabMode: true,
+  confirmCloseMultiTabs: true,
+
   autoCheckUpdate: true,
   singleInstance: true,
   extCsawEnabled: true,
+  extNcMergeSplitEnabled: true,
   functionKeys: { ...DEFAULT_FUNCTION_KEY_MAP },
 };
 
@@ -411,6 +436,15 @@ export const VIEWPORT_BG_PRESETS: ReadonlyArray<ViewportBgPreset> = [
     backgroundImage:
       "radial-gradient(circle at 50% 25%, rgba(148, 163, 184, 0.12), transparent 60%)",
     swatch: "linear-gradient(135deg, #333844 0%, #23262e 100%)",
+  },
+  {
+    id: "light_cad",
+    label: "ライト CAD (明色)",
+    description: "ライトモードや印刷・明るい現場向けの淡いスレート背景",
+    backgroundColor: "#e4e9f0",
+    backgroundImage:
+      "radial-gradient(circle at 50% 20%, rgba(255, 255, 255, 0.72), transparent 65%)",
+    swatch: "linear-gradient(135deg, #f8fafc 0%, #cbd5e1 100%)",
   },
 ];
 

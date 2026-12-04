@@ -93,6 +93,7 @@ interface DropActionModalProps {
   droppedFile: FileReadResult;
   selectionInfo: EditorSelectionInfo;
   editorOpen: boolean;
+  enableTabMode?: boolean;
   onOpenAsNew: () => void;
   onInsertAtSelection: (stripPercent: boolean) => void;
   onAppendToEnd: (stripPercent: boolean) => void;
@@ -104,6 +105,7 @@ export const DropActionModal: React.FC<DropActionModalProps> = ({
   droppedFile,
   selectionInfo,
   editorOpen,
+  enableTabMode = true,
   onOpenAsNew,
   onInsertAtSelection,
   onAppendToEnd,
@@ -153,11 +155,13 @@ export const DropActionModal: React.FC<DropActionModalProps> = ({
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 font-semibold text-[#f1f5f9] group-hover:text-white">
                   <FolderOpen className="w-4 h-4 text-[#fbbf24]" />
-                  新しいタブで開く
+                  {enableTabMode ? "新しいタブで開く" : "このファイルを開く"}
                 </span>
               </div>
               <p className="text-[11px] text-[#94a3b8] leading-snug">
-                現在のタブは残したまま、ドロップしたNCファイルを新しいタブで開きます。
+                {enableTabMode
+                  ? "現在のタブは残したまま、ドロップしたNCファイルを新しいタブで開きます。"
+                  : "現在開いているNCファイルを閉じて、ドロップしたNCファイルを開きます。"}
               </p>
             </button>
 
@@ -208,6 +212,86 @@ export const DropActionModal: React.FC<DropActionModalProps> = ({
             className="px-3 py-1 rounded bg-[#2d2d30] hover:bg-[#3c3c3c] text-[#d4d4d4] transition-colors"
           >
             キャンセル
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/** 複数タブが開いている状態でウィンドウを閉じる際の確認モーダル */
+interface ConfirmMultiTabCloseModalProps {
+  tabCount: number;
+  dirtyCount: number;
+  onConfirmClose: (disableWarning: boolean) => void;
+  onCancel: () => void;
+}
+
+export const ConfirmMultiTabCloseModal: React.FC<ConfirmMultiTabCloseModalProps> = ({
+  tabCount,
+  dirtyCount,
+  onConfirmClose,
+  onCancel,
+}) => {
+  const [dontAskAgain, setDontAskAgain] = useState(false);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
+      onClick={onCancel}
+    >
+      <div
+        className="w-full max-w-md bg-[#252526] border border-[#38bdf8]/55 rounded-lg shadow-2xl overflow-hidden text-xs"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-4 py-3 border-b border-[#323233] flex items-center justify-between">
+          <div className="flex items-center gap-2 font-semibold text-[#f1f5f9] text-[13px]">
+            <AlertTriangle className="w-4 h-4 text-[#fbbf24]" />
+            <span>{tabCount} 個のタブが開いています</span>
+          </div>
+          <button
+            onClick={onCancel}
+            className="p-1 rounded text-[#8e95a2] hover:text-white hover:bg-[#323233]"
+            title="キャンセル (Esc)"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-2.5 text-[#cbd5e1] leading-relaxed">
+          <p>
+            現在 <span className="font-mono font-semibold text-white">{tabCount} 件</span>{" "}
+            の NC タブが開いています。すべてのタブを閉じてアプリを終了しますか？
+          </p>
+          {dirtyCount > 0 && (
+            <p className="text-[11px] text-[#fde68a] bg-[#78350f]/35 border border-[#f59e0b]/40 rounded px-2.5 py-1.5">
+              うち {dirtyCount} 件のタブに未保存の変更があります（続行すると順に保存確認が表示されます）。
+            </p>
+          )}
+          <label className="flex items-center gap-2 pt-1 cursor-pointer text-[11px] text-[#94a3b8] select-none">
+            <input
+              type="checkbox"
+              checked={dontAskAgain}
+              onChange={(e) => setDontAskAgain(e.target.checked)}
+              className="accent-[#0078d4]"
+            />
+            <span>次回から複数タブ終了時の警告を表示しない（環境設定でいつでも変更可）</span>
+          </label>
+        </div>
+
+        <div className="px-4 py-3 bg-[#1e1e1e] border-t border-[#323233] flex items-center justify-end gap-2">
+          <button
+            onClick={onCancel}
+            className="px-3 py-1.5 rounded bg-[#2d2d30] hover:bg-[#3c3c3c] text-[#d4d4d4] transition-colors"
+          >
+            キャンセル
+          </button>
+          <button
+            onClick={() => onConfirmClose(dontAskAgain)}
+            autoFocus
+            className="px-3 py-1.5 rounded bg-[#0078d4] hover:bg-[#1a8ad4] text-white font-semibold transition-colors"
+          >
+            すべて閉じて終了
           </button>
         </div>
       </div>

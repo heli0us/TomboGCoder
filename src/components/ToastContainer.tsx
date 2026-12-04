@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, X } from "lucide-react";
 
 export type ToastVariant = "success" | "info" | "warning" | "error";
 
@@ -20,57 +20,9 @@ export interface ToastItem {
 interface ToastContainerProps {
   toasts: ToastItem[];
   onDismiss: (id: number) => void;
+  /** "viewport": 3Dビュー右下(?)ヘルプボタン左側に静かに表示 / "global": ビュー未表示時の右下フォールバック */
+  placement?: "viewport" | "global";
 }
-
-const VARIANT_STYLES: Record<
-  ToastVariant,
-  {
-    accentBar: string;
-    border: string;
-    iconBg: string;
-    iconColor: string;
-    progressBar: string;
-    badgeLabel: string;
-    Icon: React.ComponentType<{ className?: string }>;
-  }
-> = {
-  success: {
-    accentBar: "bg-[#22c55e]",
-    border: "border-[#22c55e]/35",
-    iconBg: "bg-[#14532d]/60 border-[#22c55e]/40",
-    iconColor: "text-[#4ade80]",
-    progressBar: "bg-gradient-to-r from-[#16a34a] to-[#4ade80]",
-    badgeLabel: "完了",
-    Icon: CheckCircle2,
-  },
-  info: {
-    accentBar: "bg-[#38bdf8]",
-    border: "border-[#38bdf8]/35",
-    iconBg: "bg-[#0c4a6e]/60 border-[#38bdf8]/40",
-    iconColor: "text-[#38bdf8]",
-    progressBar: "bg-gradient-to-r from-[#0284c7] to-[#7dd3fc]",
-    badgeLabel: "通知",
-    Icon: Info,
-  },
-  warning: {
-    accentBar: "bg-[#f59e0b]",
-    border: "border-[#f59e0b]/40",
-    iconBg: "bg-[#78350f]/55 border-[#f59e0b]/40",
-    iconColor: "text-[#fbbf24]",
-    progressBar: "bg-gradient-to-r from-[#d97706] to-[#fde047]",
-    badgeLabel: "注意",
-    Icon: AlertTriangle,
-  },
-  error: {
-    accentBar: "bg-[#ef4444]",
-    border: "border-[#ef4444]/45",
-    iconBg: "bg-[#7f1d1d]/60 border-[#ef4444]/45",
-    iconColor: "text-[#f87171]",
-    progressBar: "bg-gradient-to-r from-[#dc2626] to-[#fca5a5]",
-    badgeLabel: "エラー",
-    Icon: AlertCircle,
-  },
-};
 
 /** 通知メッセージ文字列から種別と「見出し / 詳細」を自動解析する */
 export function buildToastPayload(
@@ -83,11 +35,13 @@ export function buildToastPayload(
       ? "error"
       : /ありません|無効|注意|警告/.test(rawMessage)
         ? "warning"
-        : /保存|作成|挿入|追記|書き出し|読み込み|反映|削除|クリア|適用|置換/.test(rawMessage)
+        : /保存|作成|挿入|追記|書き出し|読み込み|反映|削除|クリア|適用|置換|再装填|結合|分割/.test(
+              rawMessage,
+            )
           ? "success"
           : "info");
 
-  // `見出し: 詳細` の形式なら自動で2段に分離して視認性を高める
+  // `見出し: 詳細` の形式なら自動で分離
   const colonIdx = rawMessage.indexOf(": ");
   if (colonIdx > 0 && colonIdx < rawMessage.length - 2) {
     return {
@@ -99,7 +53,8 @@ export function buildToastPayload(
   return { title: rawMessage, variant };
 }
 
-const ToastCard: React.FC<{
+/** AutoCAD コマンドライン風の控えめ通知行（警告・エラー・アクション付きのみ少し視認性を上げる） */
+const CommandNoticeLine: React.FC<{
   item: ToastItem;
   onDismiss: (id: number) => void;
 }> = ({ item, onDismiss }) => {
@@ -112,7 +67,7 @@ const ToastCard: React.FC<{
   const triggerClose = () => {
     if (exiting) return;
     setExiting(true);
-    window.setTimeout(() => onDismiss(item.id), 180);
+    window.setTimeout(() => onDismiss(item.id), 220);
   };
 
   useEffect(() => {
@@ -120,7 +75,7 @@ const ToastCard: React.FC<{
     startedAtRef.current = Date.now();
     timerRef.current = window.setTimeout(() => {
       setExiting(true);
-      window.setTimeout(() => onDismiss(item.id), 180);
+      window.setTimeout(() => onDismiss(item.id), 220);
     }, Math.max(120, remainingRef.current));
 
     return () => {
@@ -133,89 +88,103 @@ const ToastCard: React.FC<{
     };
   }, [paused, exiting, item.id, onDismiss]);
 
-  const style = VARIANT_STYLES[item.variant];
-  const Icon = style.Icon;
+  const isProminent =
+    item.variant === "warning" || item.variant === "error" || Boolean(item.action);
 
+  if (isProminent) {
+    const isError = item.variant === "error";
+    const isWarn = item.variant === "warning";
+    const boxCls = isError
+      ? "bg-[#2a1215]/92 border-[#ef4444]/65 text-[#fee2e2]"
+      : isWarn
+        ? "bg-[#2b1f0e]/92 border-[#f59e0b]/60 text-[#fef3c7]"
+        : "bg-[#111c2c]/92 border-[#38bdf8]/55 text-[#e0f2fe]";
+
+    return (
+      <div
+        role="status"
+        onMouseEnter={() => setPaused(true)}
+        onMouseLeave={() => setPaused(false)}
+        className={`pointer-events-auto flex items-center gap-2 max-w-[min(520px,calc(100vw-6rem))] px-2.5 py-1.5 rounded-md border shadow-lg backdrop-blur-md select-none text-[11px] leading-snug ${boxCls} ${
+          exiting ? "cmd-notice-exit" : "cmd-notice-enter"
+        }`}
+      >
+        {isError ? (
+          <AlertCircle className="w-3.5 h-3.5 text-[#f87171] shrink-0" />
+        ) : isWarn ? (
+          <AlertTriangle className="w-3.5 h-3.5 text-[#fbbf24] shrink-0" />
+        ) : (
+          <span className="font-mono text-[#38bdf8] font-bold shrink-0">&gt;</span>
+        )}
+        <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-1.5">
+          <span className="font-medium break-words">{item.title}</span>
+          {item.detail && (
+            <span className="font-mono text-[10.5px] opacity-80 break-all">{item.detail}</span>
+          )}
+        </div>
+        {item.action && (
+          <button
+            type="button"
+            onClick={() => {
+              item.action?.onClick();
+              triggerClose();
+            }}
+            className="px-2 py-0.5 rounded bg-[#0284c7] hover:bg-[#0ea5e9] text-white text-[10px] font-semibold shrink-0 transition-colors"
+          >
+            {item.action.label}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={triggerClose}
+          className="p-0.5 rounded opacity-65 hover:opacity-100 hover:bg-white/10 transition-colors shrink-0"
+          title="閉じる"
+        >
+          <X className="w-3 h-3" />
+        </button>
+      </div>
+    );
+  }
+
+  // 通常通知（info / success）：AutoCAD コマンドプロンプト風の極控えめ1行テキスト
+  const promptColor = item.variant === "success" ? "text-[#4ade80]" : "text-[#38bdf8]";
   return (
     <div
       role="status"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
-      className={`pointer-events-auto relative w-[336px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[#161922]/96 border ${style.border} shadow-[0_14px_36px_rgba(0,0,0,0.55)] backdrop-blur-xl select-none ${
-        exiting ? "toast-exit" : "toast-enter"
+      onClick={triggerClose}
+      title="クリックで非表示"
+      className={`pointer-events-auto group flex items-center gap-1.5 max-w-[min(520px,calc(100vw-6rem))] px-2 py-0.5 rounded bg-[#0d1016]/68 border border-white/[0.06] backdrop-blur-sm select-none cursor-pointer font-mono text-[10.5px] text-[#cbd5e1]/90 hover:text-white hover:bg-[#141923]/88 transition-colors ${
+        exiting ? "cmd-notice-exit" : "cmd-notice-enter"
       }`}
     >
-      {/* 左端アクセントバー */}
-      <div className={`absolute left-0 top-0 bottom-0 w-[3px] ${style.accentBar}`} />
-
-      <div className="pl-3.5 pr-2.5 py-2.5 flex items-start gap-2.5">
-        {/* 種別アイコン */}
-        <div
-          className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${style.iconBg}`}
-        >
-          <Icon className={`w-4 h-4 ${style.iconColor}`} />
-        </div>
-
-        {/* テキスト本文 */}
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="text-[12px] font-semibold text-[#f1f5f9] leading-snug break-words">
-            {item.title}
-          </div>
-          {item.detail && (
-            <div className="text-[11px] font-mono text-[#94a3b8] leading-snug break-all">
-              {item.detail}
-            </div>
-          )}
-          {item.action && (
-            <div className="pt-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  item.action?.onClick();
-                  triggerClose();
-                }}
-                className="px-2.5 py-1 rounded-md bg-[#0284c7] hover:bg-[#0ea5e9] text-white text-[10.5px] font-semibold transition-colors"
-              >
-                {item.action.label}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* 閉じるボタン */}
-        <button
-          type="button"
-          onClick={triggerClose}
-          className="p-1 rounded-md text-[#6e7789] hover:text-white hover:bg-[#262b38] transition-colors shrink-0"
-          title="通知を閉じる"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {/* 下部カウントダウンバー（ホバー中は一時停止） */}
-      <div className="h-[2px] w-full bg-[#232836] overflow-hidden">
-        <div
-          className={`h-full w-full origin-left ${style.progressBar} toast-progress`}
-          style={{
-            animationDuration: `${item.durationMs}ms`,
-            animationPlayState: paused ? "paused" : "running",
-          }}
-        />
-      </div>
+      <span className={`${promptColor} font-bold shrink-0`}>&gt;</span>
+      <span className="truncate">
+        {item.title}
+        {item.detail ? ` : ${item.detail}` : ""}
+      </span>
+      <X className="w-2.5 h-2.5 text-[#64748b] opacity-0 group-hover:opacity-100 shrink-0 transition-opacity" />
     </div>
   );
 };
 
-export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismiss }) => {
+export const ToastContainer: React.FC<ToastContainerProps> = ({
+  toasts,
+  onDismiss,
+  placement = "global",
+}) => {
   if (toasts.length === 0) return null;
+
+  const containerCls =
+    placement === "viewport"
+      ? "pointer-events-none absolute bottom-[84px] right-[46px] z-20 flex flex-col-reverse items-end gap-1 max-w-[calc(100%-58px)]"
+      : "pointer-events-none fixed bottom-8 right-4 z-[60] flex flex-col-reverse items-end gap-1";
+
   return (
-    <div
-      aria-live="polite"
-      className="pointer-events-none fixed bottom-8 right-4 z-[60] flex flex-col-reverse items-end gap-2"
-    >
+    <div aria-live="polite" className={containerCls}>
       {toasts.map((item) => (
-        <ToastCard key={item.id} item={item} onDismiss={onDismiss} />
+        <CommandNoticeLine key={item.id} item={item} onDismiss={onDismiss} />
       ))}
     </div>
   );

@@ -3,6 +3,7 @@ import type {
   CycleTimeSummary,
   ParseResult,
   PathSegment,
+  ToolSpec,
   ToolSummary,
 } from "../types/nc";
 
@@ -572,6 +573,37 @@ export function buildFilteredParseResult(
 
   const diagnostics = full.diagnostics.filter((d) => includedLines.has(d.lineNumber));
 
+  // 表示中の O番号に絞った抽出工具・抽出D径マップを再構築（O番号フィルタ連動）
+  const visiblePrograms = full.detectedPrograms.filter((p) => !hiddenSet.has(p));
+  const filteredExtractedTools: Record<number, ToolSpec> = {};
+  const filteredExtractedDiameters: Record<number, number> = {};
+  const extToolsByProg = full.extractedToolsByProgram;
+  if (extToolsByProg) {
+    for (const p of visiblePrograms) {
+      const pTools: Record<number, ToolSpec> | undefined = extToolsByProg[p];
+      if (!pTools) continue;
+      for (const [k, v] of Object.entries(pTools)) {
+        const kn = Number(k);
+        if (kn > 0 && filteredExtractedTools[kn] === undefined) {
+          filteredExtractedTools[kn] = v;
+        }
+      }
+    }
+  }
+  const extDiasByProg = full.extractedToolDiametersByProgram;
+  if (extDiasByProg) {
+    for (const p of visiblePrograms) {
+      const pDias: Record<number, number> | undefined = extDiasByProg[p];
+      if (!pDias) continue;
+      for (const [k, v] of Object.entries(pDias)) {
+        const kn = Number(k);
+        if (kn > 0 && filteredExtractedDiameters[kn] === undefined) {
+          filteredExtractedDiameters[kn] = v;
+        }
+      }
+    }
+  }
+
   return {
     ...full,
     programSegments,
@@ -582,7 +614,15 @@ export function buildFilteredParseResult(
     detectedTools: Array.from(detectedToolsSet).sort((a, b) => a - b),
     detectedHNumbers: Array.from(detectedHSet).sort((a, b) => a - b),
     detectedDNumbers: Array.from(detectedDSet).sort((a, b) => a - b),
-    detectedPrograms: full.detectedPrograms.filter((p) => !hiddenSet.has(p)),
+    detectedPrograms: visiblePrograms,
     programMetas: (full.programMetas ?? []).filter((m) => !hiddenSet.has(m.programNumber)),
+    extractedTools:
+      Object.keys(filteredExtractedTools).length > 0
+        ? filteredExtractedTools
+        : full.extractedTools,
+    extractedToolDiameters:
+      Object.keys(filteredExtractedDiameters).length > 0
+        ? filteredExtractedDiameters
+        : full.extractedToolDiameters,
   };
 }

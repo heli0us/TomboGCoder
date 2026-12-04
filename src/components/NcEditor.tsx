@@ -30,6 +30,7 @@ import {
 } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
 import {
+  openScopedReplacePanel,
   openScopedSearchPanel,
   scopedSearchExtension,
   setSearchScopeEffect,
@@ -65,7 +66,7 @@ export interface NcEditorHandle {
   scrollToLineTop: (lineNumber: number) => void;
   undo: () => void;
   redo: () => void;
-  openSearch: () => void;
+  openSearch: (openReplace?: boolean) => void;
   selectAll: () => void;
 }
 
@@ -614,10 +615,10 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
           redo(view);
           view.focus();
         },
-        openSearch: () => {
+        openSearch: (openReplace = false) => {
           const view = viewRef.current;
           if (!view) return;
-          openScopedSearchPanel(view);
+          openScopedSearchPanel(view, { openReplace });
         },
         selectAll: () => {
           const view = viewRef.current;
@@ -671,7 +672,9 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
         JAPANESE_SEARCH_PHRASES,
         scopedSearchExtension(),
         keymap.of([
-          { key: "Mod-f", run: openScopedSearchPanel, scope: "editor search-panel" },
+          { key: "Mod-f", run: (v) => openScopedSearchPanel(v), scope: "editor search-panel" },
+          { key: "Mod-h", run: openScopedReplacePanel, scope: "editor search-panel" },
+          { key: "Mod-Alt-f", run: openScopedReplacePanel, scope: "editor search-panel" },
           ...defaultKeymap,
           ...historyKeymap,
           ...searchKeymap,

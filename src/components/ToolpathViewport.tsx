@@ -75,6 +75,7 @@ import {
 } from "../utils/viewportColors";
 import { animateTomboToolMesh, rebuildTomboToolMesh } from "../utils/tomboEasterEgg";
 import { TraceBar } from "./viewport/TraceBar";
+import type { ToastItem } from "./ToastContainer";
 
 interface ToolpathViewportProps {
   programSegments: PathSegment[];
@@ -99,6 +100,9 @@ interface ToolpathViewportProps {
   onBreakHit: (idx: number, reason: string) => void;
   isViewportMaximized: boolean;
   onToggleMaximizeViewport: () => void;
+  /** AutoCADコマンドライン風通知（ヘルプボタン左側に表示） */
+  toasts?: ToastItem[];
+  onDismissToast?: (id: number) => void;
   cameraCommand: { preset: CameraPreset | "fit" | "fitAll" | "resetAll"; seq: number } | null;
   toggleMeasureSeq?: number;
   /** イースターエッグ：3D工具モデルがオニヤンマに変身するトンボ降臨モード */
@@ -169,6 +173,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   onBreakHit,
   isViewportMaximized,
   onToggleMaximizeViewport,
+  toasts = [],
+  onDismissToast,
   cameraCommand,
   toggleMeasureSeq = 0,
   tomboMode = false,
@@ -2618,7 +2624,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full overflow-hidden transition-colors duration-200"
+      className="viewport-3d-root relative h-full w-full overflow-hidden transition-colors duration-200"
       style={{
         backgroundColor: bgPreset.backgroundColor,
         backgroundImage: bgPreset.backgroundImage,
@@ -2700,6 +2706,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         onToggleMaximizeViewport={onToggleMaximizeViewport}
         onApplyCameraPreset={applyCameraPreset}
         onResetViews={resetAllViewsToDefault}
+        toasts={toasts}
+        onDismissToast={onDismissToast}
       />
 
       <TraceBar

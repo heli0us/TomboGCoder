@@ -208,6 +208,10 @@ export interface ParseResult {
   programMetas?: ProgramMeta[];
   extractedToolDiameters: Record<number, number>;
   extractedTools: Record<number, ToolSpec>;
+  /** O番号ごとの D番号コメント抽出値（O番号 -> D番号 -> 直径mm） */
+  extractedToolDiametersByProgram?: Record<string, Record<number, number>>;
+  /** O番号ごとの T番号コメント抽出工具仕様（O番号 -> T番号 -> ToolSpec） */
+  extractedToolsByProgram?: Record<string, Record<number, ToolSpec>>;
   macroVariables: MacroVariableEntry[];
   expandedBlockCount: number;
   lineCount: number;

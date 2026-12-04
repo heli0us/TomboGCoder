@@ -35,6 +35,8 @@ interface SidebarProps {
   onImportMachineProfiles: () => void;
   globalSimRuleCount?: number;
   onOpenGlobalSimSettings?: () => void;
+  /** シークバーやカーソル位置で現在アクティブな O番号（工具自動抽出の連動表示用） */
+  activeProgramNumber?: string | null;
   editToolsSubTabReq?: { tab: "replace" | "snippet"; seq: number } | null;
   replaceBatches: ReplaceBatch[];
   onUpdateReplaceBatches: (batches: ReplaceBatch[]) => void;
@@ -94,6 +96,8 @@ export const Sidebar: React.FC<SidebarProps> = (props) => {
             onImportProfiles={props.onImportMachineProfiles}
             globalSimRuleCount={props.globalSimRuleCount}
             onOpenGlobalSimSettings={props.onOpenGlobalSimSettings}
+            hiddenPrograms={props.displayOptions.hiddenPrograms}
+            activeProgramNumber={props.activeProgramNumber}
           />
         )}
         {props.activeTab === "edit" && (
