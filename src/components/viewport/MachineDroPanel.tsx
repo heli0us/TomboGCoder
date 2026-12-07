@@ -15,18 +15,18 @@ interface MachineDroPanelProps {
   droRefs: DroRefs;
 }
 
-/** 左下（トレースバー直上）：実機CNC風 60fps ライブ座標 DRO パネル */
+/** 左下（シークバー直上・左端揃え）：シャープ・リキッドグラス仕様の 60fps ライブ座標 DRO */
 export const MachineDroPanel: React.FC<MachineDroPanelProps> = ({ visible, droRefs }) => (
   <div
-    className={`pointer-events-auto absolute bottom-[104px] left-4 z-20 w-48 bg-[#14161b]/88 border border-[#2f3440] rounded-md px-2.5 py-2 shadow-xl backdrop-blur-md font-mono transition-opacity ${
+    className={`liquid-glass pointer-events-auto absolute bottom-[88px] left-3 z-20 w-48 rounded-[9px] px-2.5 py-2 font-mono transition-opacity ${
       visible ? "opacity-100" : "opacity-0 pointer-events-none"
     }`}
   >
-    <div className="flex items-center justify-between border-b border-[#262a33] pb-1 mb-1.5 text-[10px]">
-      <span className="text-[#8e95a2] tracking-wider font-sans font-semibold">MACHINE DRO</span>
+    <div className="lg-divider flex items-center justify-between border-b pb-1 mb-1.5 text-[10px]">
+      <span className="text-[#94a3b8] tracking-wider font-sans font-semibold">DRO</span>
       <span
         ref={droRefs.motion}
-        className="px-1.5 py-0 rounded bg-[#094771]/70 text-[#7dd3fc] text-[10px]"
+        className="px-1.5 py-0 rounded bg-[#0284c7]/35 border border-[#38bdf8]/40 text-[#bae6fd] text-[10px]"
       >
         G00
       </span>
@@ -53,7 +53,7 @@ export const MachineDroPanel: React.FC<MachineDroPanelProps> = ({ visible, droRe
       </div>
     </div>
 
-    <div className="mt-1.5 pt-1 border-t border-[#262a33] flex items-center justify-between text-[10.5px] text-[#94a3b8]">
+    <div className="lg-divider mt-1.5 pt-1 border-t flex items-center justify-between text-[10.5px] text-[#cbd5e1]">
       <span ref={droRefs.tool} className="text-[#fbbf24] font-semibold">
         T00
       </span>

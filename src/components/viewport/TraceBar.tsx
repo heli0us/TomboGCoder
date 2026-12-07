@@ -76,89 +76,6 @@ interface SparkParticle {
   kind: "chip" | "powder";
 }
 
-/** 四隅の繊細なフロスト結晶ライン＆微細ダスト SVG（Antigravity 風） */
-const TraceBarFrostDecor: React.FC = () => (
-  <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[17px]">
-    {/* 上端のやわらかなフロスト光沢グラデーション */}
-    <div
-      className="absolute inset-x-0 top-0 h-5"
-      style={{
-        background:
-          "radial-gradient(60% 100% at 50% 0%, rgba(186, 230, 253, 0.14) 0%, transparent 100%)",
-      }}
-    />
-    {/* 左下コーナー：繊細なフロスト結晶 */}
-    <svg
-      className="tracebar-frost-svg absolute bottom-0 left-0 w-28 h-16"
-      viewBox="0 0 112 64"
-      fill="none"
-      aria-hidden="true"
-    >
-      <defs>
-        <radialGradient id="tb-frost-bl" cx="0%" cy="100%" r="95%">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.95" />
-          <stop offset="55%" stopColor="currentColor" stopOpacity="0.35" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <g stroke="url(#tb-frost-bl)" strokeLinecap="round">
-        <path d="M-2 66 L36 32 M10 66 L54 44 M2 52 L28 18 M20 66 L72 55" strokeWidth="0.8" />
-        <path
-          d="M14 50 L22 36 M22 44 L36 41 M8 42 L18 33 M32 54 L46 47 M18 58 L30 50 M40 58 L56 52"
-          strokeWidth="0.55"
-        />
-        <path d="M4 34 L12 24 M26 30 L34 22 M44 48 L52 40" strokeWidth="0.45" />
-      </g>
-      <g fill="url(#tb-frost-bl)">
-        <circle cx="8" cy="56" r="1.2" />
-        <circle cx="19" cy="48" r="0.9" />
-        <circle cx="31" cy="54" r="1.0" />
-        <circle cx="44" cy="58" r="0.8" />
-        <circle cx="14" cy="36" r="0.7" />
-        <circle cx="27" cy="40" r="0.7" />
-        <circle cx="56" cy="56" r="0.65" />
-        <circle cx="6" cy="44" r="0.8" />
-        <circle cx="37" cy="46" r="0.65" />
-      </g>
-    </svg>
-
-    {/* 右上コーナー：繊細なフロスト結晶 */}
-    <svg
-      className="tracebar-frost-svg absolute top-0 right-0 w-32 h-16"
-      viewBox="0 0 128 64"
-      fill="none"
-      aria-hidden="true"
-    >
-      <defs>
-        <radialGradient id="tb-frost-tr" cx="100%" cy="0%" r="95%">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.95" />
-          <stop offset="55%" stopColor="currentColor" stopOpacity="0.35" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <g stroke="url(#tb-frost-tr)" strokeLinecap="round">
-        <path d="M130 -2 L82 36 M120 -2 L64 20 M126 12 L94 46 M108 -2 L48 10" strokeWidth="0.85" />
-        <path
-          d="M112 14 L98 18 M102 22 L90 34 M118 24 L104 34 M90 10 L76 20 M80 14 L68 24 M106 6 L96 14"
-          strokeWidth="0.55"
-        />
-        <path d="M122 30 L110 42 M94 30 L84 40 M72 8 L60 16" strokeWidth="0.45" />
-      </g>
-      <g fill="url(#tb-frost-tr)">
-        <circle cx="118" cy="8" r="1.2" />
-        <circle cx="105" cy="15" r="0.95" />
-        <circle cx="92" cy="11" r="0.85" />
-        <circle cx="112" cy="24" r="0.9" />
-        <circle cx="82" cy="22" r="0.75" />
-        <circle cx="98" cy="28" r="0.7" />
-        <circle cx="70" cy="14" r="0.65" />
-        <circle cx="120" cy="36" r="0.7" />
-        <circle cx="60" cy="10" r="0.6" />
-      </g>
-    </svg>
-  </div>
-);
-
 export const TraceBar: React.FC<TraceBarProps> = ({
   segments,
   breakpoints,
@@ -509,7 +426,7 @@ export const TraceBar: React.FC<TraceBarProps> = ({
       ref={barRef}
       data-playing={isPlaying ? "true" : "false"}
       data-break={breakReason ? "true" : "false"}
-      className="tracebar-shell absolute bottom-4 left-5 right-5 max-w-[960px] mx-auto z-20 px-5 pt-2.5 pb-3 flex flex-col gap-2 select-none"
+      className="tracebar-shell absolute bottom-2.5 left-3 right-3 z-20 px-3 py-1.5 flex flex-col gap-1 select-none"
     >
       {/* 再生・スクラブ連動 粉雪・微細切削粉パーティクル（バー上空〜トラック上にふわっと舞う） */}
       <canvas
@@ -517,8 +434,6 @@ export const TraceBar: React.FC<TraceBarProps> = ({
         className="pointer-events-none absolute -top-[52px] left-0 right-0 w-full h-[calc(100%+52px)] z-30"
         aria-hidden="true"
       />
-
-      <TraceBarFrostDecor />
 
       {/* 上段：フル幅カスタム・カラータイムライン */}
       <div className="relative z-10 pt-0.5">

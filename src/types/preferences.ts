@@ -335,6 +335,8 @@ export interface AppPreferences {
 
   // 外観・表示倍率・タブ設定
   uiTheme: UiThemeMode;
+  /** 3D ビューポートのリキッドグラス透過効果を有効にするか（false でソリッド表示） */
+  liquidGlass: boolean;
   /** GUI 全体の拡大率 (0.80 〜 1.50、既定 1.0) */
   uiScale: number;
   /** 複数ファイルタブバーを有効にするか（false でシングルモード） */
@@ -381,6 +383,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   topBarWidgets: { ...DEFAULT_TOP_BAR_WIDGETS },
 
   uiTheme: "dark",
+  liquidGlass: true,
   uiScale: 1.0,
   enableTabMode: true,
   confirmCloseMultiTabs: true,

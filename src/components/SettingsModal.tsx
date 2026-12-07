@@ -540,6 +540,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } else {
       onUpdatePreferences({
         uiTheme: DEFAULT_APP_PREFERENCES.uiTheme,
+        liquidGlass: DEFAULT_APP_PREFERENCES.liquidGlass,
         uiScale: DEFAULT_APP_PREFERENCES.uiScale,
         enableTabMode: DEFAULT_APP_PREFERENCES.enableTabMode,
         confirmCloseMultiTabs: DEFAULT_APP_PREFERENCES.confirmCloseMultiTabs,
@@ -1638,6 +1639,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           <Icon className="w-3 h-3" />
                           <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </SettingRow>
+                )}
+
+                {/* リキッドグラス効果（透過ガラス ON / ソリッド OFF） */}
+                {matches("外観 ガラス グラス リキッド 透過 透明 ぼかし ソリッド 効果 視認性 軽量") && (
+                  <SettingRow
+                    title="グラス効果（リキッドグラス）"
+                    description="3Dビューポート上のツールバー・DRO・シークバーの透過ガラス効果を切替えます（OFFで不透明ソリッド表示）"
+                  >
+                    <div className="inline-flex rounded-lg bg-[#14171f] border border-[#2d3342] p-0.5 text-[11px]">
+                      {(
+                        [
+                          { val: true, label: "グラス ON" },
+                          { val: false, label: "オフ (ソリッド)" },
+                        ] as const
+                      ).map(({ val, label }) => (
+                        <button
+                          key={String(val)}
+                          type="button"
+                          onClick={() => onUpdatePreferences({ liquidGlass: val })}
+                          className={`px-2.5 py-1 rounded-md transition-colors ${
+                            preferences.liquidGlass === val
+                              ? "bg-[#0284c7] text-white font-medium"
+                              : "text-[#94a3b8] hover:text-white"
+                          }`}
+                        >
+                          {label}
                         </button>
                       ))}
                     </div>

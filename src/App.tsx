@@ -794,6 +794,11 @@ export function App() {
     }
   }, [appPreferences.uiTheme]);
 
+  // リキッドグラス効果 ON/OFF を html[data-glass] へリアルタイム適用
+  useEffect(() => {
+    document.documentElement.dataset.glass = appPreferences.liquidGlass ? "on" : "off";
+  }, [appPreferences.liquidGlass]);
+
   // GUI 拡大率（表示倍率・老眼対策）を WebView ズーム（ブラウザ時は CSS zoom）へ適用
   useEffect(() => {
     const scale = Math.min(1.5, Math.max(0.8, appPreferences.uiScale));
@@ -3343,7 +3348,7 @@ export function App() {
                               : "エディタ ⇔ 3Dシークバー連動: OFF（編集中に3D位置を固定）",
                           );
                         }}
-                        className={`h-5 px-1.5 rounded border text-[10px] flex items-center gap-1 transition-colors ${
+                        className={`h-5 w-5 rounded border flex items-center justify-center transition-colors ${
                           appPreferences.editorLinkSeekBar
                             ? "bg-[#0c4a6e]/55 border-[#38bdf8]/50 text-[#7dd3fc] hover:bg-[#0c4a6e]/80"
                             : "bg-[#222224] border-[#36363a] text-[#8e95a2] hover:text-white"
@@ -3359,7 +3364,6 @@ export function App() {
                         ) : (
                           <Unlink2 className="w-3 h-3 shrink-0" />
                         )}
-                        <span>{appPreferences.editorLinkSeekBar ? "連動" : "非連動"}</span>
                       </button>
                       <button
                         onClick={() => ncEditorRef.current?.openSearch()}

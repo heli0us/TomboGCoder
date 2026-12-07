@@ -147,9 +147,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 ? "border-[#007acc] text-white"
                 : "border-transparent text-[#969696] hover:text-[#cccccc]"
             }`}
+            title="サイクルタイム & 工具サマリー"
           >
             <Clock className="w-3.5 h-3.5" />
-            サイクルタイム & 工具サマリー
+            サイクル
           </button>
 
           <button
@@ -162,9 +163,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 ? "border-[#007acc] text-white"
                 : "border-transparent text-[#969696] hover:text-[#cccccc]"
             }`}
+            title="問題・警告"
           >
             <AlertCircle className="w-3.5 h-3.5" />
-            問題・警告
+            問題
             {(errorCount > 0 || warnCount > 0) && (
               <span
                 className={`px-1.5 py-0 rounded-full text-[10px] font-mono ${
@@ -188,9 +190,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 ? "border-[#007acc] text-white"
                 : "border-transparent text-[#969696] hover:text-[#cccccc]"
             }`}
+            title="モーダル状態・座標"
           >
             <Cpu className="w-3.5 h-3.5" />
-            モーダル状態・座標
+            モーダル
           </button>
 
           <button
@@ -203,9 +206,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 ? "border-[#007acc] text-white"
                 : "border-transparent text-[#969696] hover:text-[#cccccc]"
             }`}
+            title="マクロ変数"
           >
             <Variable className="w-3.5 h-3.5" />
-            マクロ変数
+            マクロ
             {macroVars.length > 0 && (
               <span className="px-1.5 py-0 rounded-full text-[10px] font-mono bg-[#c084fc]/20 text-[#e9d5ff]">
                 {macroVars.length}
@@ -224,19 +228,17 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
             <>
               <button
                 onClick={onExportCsv}
-                className="px-2 py-0.5 rounded bg-[#2d2d2d] hover:bg-[#3c3c3c] border border-[#3c3c3c] text-[10.5px] text-[#cccccc] flex items-center gap-1"
-                title="工具サマリーとサイクルタイムをCSVで保存"
+                className="p-1 rounded bg-[#2d2d2d] hover:bg-[#3c3c3c] border border-[#3c3c3c] text-[#cccccc] flex items-center justify-center"
+                title="CSV出力（工具サマリーとサイクルタイムを保存）"
               >
-                <FileSpreadsheet className="w-3 h-3 text-[#4ade80]" />
-                CSV出力
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#4ade80]" />
               </button>
               <button
                 onClick={onExportHtml}
-                className="px-2 py-0.5 rounded bg-[#2d2d2d] hover:bg-[#3c3c3c] border border-[#3c3c3c] text-[10.5px] text-[#cccccc] flex items-center gap-1"
-                title="印刷対応のHTML加工レポートを保存"
+                className="p-1 rounded bg-[#2d2d2d] hover:bg-[#3c3c3c] border border-[#3c3c3c] text-[#cccccc] flex items-center justify-center"
+                title="HTML加工レポートを保存（印刷対応）"
               >
-                <Download className="w-3 h-3 text-[#38bdf8]" />
-                HTMLレポート
+                <Download className="w-3.5 h-3.5 text-[#38bdf8]" />
               </button>
             </>
           )}

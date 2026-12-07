@@ -266,10 +266,8 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
             >
               <button
                 onClick={() => setOpenAngleMenuPane((cur) => (cur === id ? null : id))}
-                className={`px-2 py-0.5 rounded border text-[10.5px] font-mono flex items-center gap-1 transition-colors shadow-sm backdrop-blur-md ${
-                  isMenuOpen
-                    ? "bg-[#11263a]/90 border-[#38bdf8]/70 text-[#e0f2fe]"
-                    : "bg-[#141519]/82 border-[#2f333c] text-[#9cdcfe] hover:border-[#4b5563] hover:text-white"
+                className={`liquid-glass lg-btn px-2 py-0.5 rounded-[7px] text-[10.5px] font-mono flex items-center gap-1 ${
+                  isMenuOpen ? "lg-btn-cyan text-[#e0f2fe]" : "text-[#9cdcfe] hover:text-white"
                 }`}
                 title="ビューの角度を切替"
               >
@@ -282,7 +280,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
 
               {isMenuOpen && (
                 <div
-                  className={`absolute top-full mt-1 z-40 w-40 bg-[#1f2126]/98 border border-[#3a3f4b] rounded-md shadow-2xl py-1 text-[11px] backdrop-blur-md ${
+                  className={`liquid-glass-menu absolute top-full mt-1 z-40 w-40 rounded-[8px] py-1 text-[11px] ${
                     alignRight ? "right-0" : "left-0"
                   }`}
                 >
@@ -324,10 +322,10 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
         })}
       </div>
 
-      {/* 上部フローティング HUD：狭い幅でも重ならないフレックス配置 */}
+      {/* 上部フローティング HUD：シャープ・リキッドグラス統一 */}
       <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-2">
         {/* 左グループ：操作モード & クイック検証ツール */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1 bg-[#1f2126]/90 border border-[#32363f] rounded-md px-1.5 py-1 text-[11px] shadow-md backdrop-blur-md">
+        <div className="liquid-glass pointer-events-auto flex flex-wrap items-center gap-1 rounded-[9px] px-1.5 py-1 text-[11px]">
           {(
             [
               ["pan", Hand, "移動", "移動 (左/中ドラッグで移動、Shift+ドラッグ/右ドラッグで3D回転)"],
@@ -338,13 +336,9 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
             <button
               key={mode}
               onClick={() => onSelectNavMode(mode)}
-              className={`flex items-center gap-1 rounded transition-colors ${
+              className={`lg-btn flex items-center gap-1 rounded-[6px] ${
                 isCompactToolbar ? "p-1.5" : "px-2 py-0.5"
-              } ${
-                !measureMode && navMode === mode
-                  ? "bg-[#0078d4] text-white font-medium shadow-sm"
-                  : "text-[#cccccc] hover:bg-[#2f333c]"
-              }`}
+              } ${!measureMode && navMode === mode ? "lg-btn-blue font-medium" : "lg-btn-idle"}`}
               title={title}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -352,19 +346,15 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
             </button>
           ))}
 
-          <div className="w-px h-3.5 bg-[#353944] mx-0.5" />
+          <div className="lg-sep w-px h-3.5 mx-0.5" />
 
           <button
             onClick={() =>
               onUpdateDisplayOptions({ showProgramPath: !displayOptions.showProgramPath })
             }
-            className={`flex items-center gap-1 rounded transition-colors ${
+            className={`lg-btn flex items-center gap-1 rounded-[6px] ${
               isCompactToolbar ? "p-1.5" : "px-2 py-0.5"
-            } ${
-              displayOptions.showProgramPath
-                ? "bg-[#e879f9]/20 text-[#f0abfc] ring-1 ring-[#e879f9]/40"
-                : "text-[#8e95a2] hover:text-[#e2e8f0] hover:bg-[#2f333c]"
-            }`}
+            } ${displayOptions.showProgramPath ? "lg-btn-fuchsia font-medium" : "lg-btn-muted"}`}
             title="補正前パス (G41/G42 補正前プログラムパスの重ね表示切替)"
           >
             <Scissors className="w-3.5 h-3.5 shrink-0" />
@@ -375,13 +365,9 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
             onClick={() =>
               onUpdateDisplayOptions({ showToolWidthFill: !displayOptions.showToolWidthFill })
             }
-            className={`flex items-center gap-1 rounded transition-colors ${
+            className={`lg-btn flex items-center gap-1 rounded-[6px] ${
               isCompactToolbar ? "p-1.5" : "px-2 py-0.5"
-            } ${
-              displayOptions.showToolWidthFill
-                ? "bg-[#a78bfa]/20 text-[#ddd6fe] ring-1 ring-[#a78bfa]/45"
-                : "text-[#8e95a2] hover:text-[#e2e8f0] hover:bg-[#2f333c]"
-            }`}
+            } ${displayOptions.showToolWidthFill ? "lg-btn-purple font-medium" : "lg-btn-muted"}`}
             title="工具径輪郭表示 (T番号の工具径で外周アウトラインを描画)"
           >
             <PaintBucket className="w-3.5 h-3.5 shrink-0" />
@@ -392,30 +378,22 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
             onClick={() =>
               onUpdateDisplayOptions({ traceClipFuture: !displayOptions.traceClipFuture })
             }
-            className={`flex items-center gap-1 rounded transition-colors ${
+            className={`lg-btn flex items-center gap-1 rounded-[6px] ${
               isCompactToolbar ? "p-1.5" : "px-2 py-0.5"
-            } ${
-              displayOptions.traceClipFuture
-                ? "bg-[#0078d4]/30 text-[#7dd3fc] ring-1 ring-[#38bdf8]/40"
-                : "text-[#8e95a2] hover:text-[#e2e8f0] hover:bg-[#2f333c]"
-            }`}
+            } ${displayOptions.traceClipFuture ? "lg-btn-cyan font-medium" : "lg-btn-muted"}`}
             title="軌跡クリップ (現在トレース位置までのみを描画)"
           >
             <Eye className="w-3.5 h-3.5 shrink-0" />
             {!isCompactToolbar && <span>軌跡クリップ</span>}
           </button>
 
-          <div className="w-px h-3.5 bg-[#353944] mx-0.5" />
+          <div className="lg-sep w-px h-3.5 mx-0.5" />
 
           <button
             onClick={onToggleMeasureMode}
-            className={`flex items-center gap-1 rounded transition-colors ${
+            className={`lg-btn flex items-center gap-1 rounded-[6px] ${
               isCompactToolbar ? "p-1.5" : "px-2 py-0.5"
-            } ${
-              measureMode
-                ? "bg-[#ea580c] text-white font-medium shadow-sm"
-                : "text-[#cccccc] hover:bg-[#2f333c]"
-            }`}
+            } ${measureMode ? "lg-btn-orange font-medium" : "lg-btn-idle"}`}
             title="連続チェーン計測 (M で切替 / 円弧にホバーで中心⊕記憶 / AltまたはCで円弧から直接中心 / Escで選択解除→再Escで終了)"
           >
             <Ruler className="w-3.5 h-3.5 shrink-0" />
@@ -425,10 +403,10 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
           {measureMode && (
             <button
               onClick={onToggleMeasureCenterOnly}
-              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
+              className={`lg-btn flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10.5px] ${
                 measureCenterOnly || altCenterActive
-                  ? "bg-[#eab308]/25 text-[#fde047] ring-1 ring-[#facc15]/60 font-medium"
-                  : "text-[#8e95a2] hover:text-[#e2e8f0] hover:bg-[#2f333c]"
+                  ? "bg-[#eab308]/30 text-[#fde047] ring-1 ring-[#facc15]/60 font-medium"
+                  : "lg-btn-muted"
               }`}
               title="円弧中心スナップ優先モード (C で切替 / Alt 押下中も一時有効)：ONの間は円弧の線をクリックするだけで直接その円弧の中心を取れます"
             >
@@ -442,10 +420,8 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
               onClick={() =>
                 onUpdateDisplayOptions({ snapToolOutline: !displayOptions.snapToolOutline })
               }
-              className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
-                displayOptions.snapToolOutline
-                  ? "bg-[#ea580c]/30 text-[#fed7aa] ring-1 ring-[#fb923c]/60"
-                  : "text-[#8e95a2] hover:text-[#e2e8f0] hover:bg-[#2f333c]"
+              className={`lg-btn rounded-[6px] px-1.5 py-0.5 text-[10.5px] ${
+                displayOptions.snapToolOutline ? "lg-btn-orange" : "lg-btn-muted"
               }`}
               title="工具外径（外周輪郭線）への計測スナップを ON/OFF"
             >
@@ -455,20 +431,16 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
         </div>
 
         {/* 右グループ：分割レイアウト・フィット・リセット・全画面・DRO */}
-        <div className="pointer-events-auto flex items-center gap-0.5 bg-[#1f2126]/90 border border-[#32363f] rounded-md px-1.5 py-1 text-[11px] shadow-md backdrop-blur-md">
+        <div className="liquid-glass pointer-events-auto flex items-center gap-0.5 rounded-[9px] px-1.5 py-1 text-[11px]">
           <button
             onClick={() =>
               onUpdateDisplayOptions({
                 viewLayout: displayOptions.viewLayout === "triple" ? "single" : "triple",
               })
             }
-            className={`rounded flex items-center gap-1 transition-colors ${
+            className={`lg-btn rounded-[6px] flex items-center gap-1 ${
               isCompactToolbar ? "p-1" : "px-2 py-0.5"
-            } ${
-              displayOptions.viewLayout === "triple"
-                ? "bg-[#0078d4] text-white"
-                : "text-[#cccccc] hover:bg-[#2f333c]"
-            }`}
+            } ${displayOptions.viewLayout === "triple" ? "lg-btn-blue font-medium" : "lg-btn-idle"}`}
             title="3画面分割表示の切替 (上: XY / XZ、下: メイン3D)"
           >
             <Columns3 className="w-3.5 h-3.5 shrink-0" />
@@ -480,39 +452,33 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
                 viewLayout: displayOptions.viewLayout === "quad" ? "single" : "quad",
               })
             }
-            className={`rounded flex items-center gap-1 transition-colors ${
+            className={`lg-btn rounded-[6px] flex items-center gap-1 ${
               isCompactToolbar ? "p-1" : "px-2 py-0.5"
-            } ${
-              displayOptions.viewLayout === "quad"
-                ? "bg-[#0078d4] text-white"
-                : "text-[#cccccc] hover:bg-[#2f333c]"
-            }`}
+            } ${displayOptions.viewLayout === "quad" ? "lg-btn-blue font-medium" : "lg-btn-idle"}`}
             title="4面図表示の切替 (上: XY / XZ / YZ、下: メイン3D)"
           >
             <Grid2x2 className="w-3.5 h-3.5 shrink-0" />
             {!isCompactToolbar && <span>4面</span>}
           </button>
-          <div className="w-px h-3.5 bg-[#353944] mx-0.5" />
+          <div className="lg-sep w-px h-3.5 mx-0.5" />
           <button
             onClick={() => onApplyCameraPreset("fit")}
-            className="p-1 rounded hover:bg-[#2f333c] text-[#cccccc] hover:text-white"
+            className="lg-btn lg-btn-idle p-1 rounded-[6px]"
             title="現在の視点方向のまま全体フィット (F / 中Wクリック)"
           >
             <Focus className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={onResetViews}
-            className="p-1 rounded hover:bg-[#2f333c] text-[#cccccc] hover:text-white"
+            className="lg-btn lg-btn-idle p-1 rounded-[6px]"
             title="全ビューの角度・位置を設定済みのデフォルト視点へリセット（環境設定で変更可）"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={onToggleMaximizeViewport}
-            className={`p-1 rounded transition-colors ${
-              isViewportMaximized
-                ? "bg-[#0078d4] text-white"
-                : "text-[#cccccc] hover:bg-[#2f333c] hover:text-white"
+            className={`lg-btn p-1 rounded-[6px] ${
+              isViewportMaximized ? "lg-btn-blue" : "lg-btn-idle"
             }`}
             title={isViewportMaximized ? "元のレイアウトへ戻す" : "3Dビューを全画面表示"}
           >
@@ -522,16 +488,12 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
               <Maximize2 className="w-3.5 h-3.5" />
             )}
           </button>
-          <div className="w-px h-3.5 bg-[#353944] mx-0.5" />
+          <div className="lg-sep w-px h-3.5 mx-0.5" />
           <button
             onClick={toggleDro}
-            className={`rounded flex items-center gap-1 transition-colors font-mono ${
+            className={`lg-btn rounded-[6px] flex items-center gap-1 font-mono ${
               isCompactToolbar ? "p-1" : "px-1.5 py-0.5"
-            } ${
-              showDro
-                ? "bg-[#38bdf8]/20 text-[#7dd3fc]"
-                : "text-[#8e95a2] hover:text-white hover:bg-[#2f333c]"
-            }`}
+            } ${showDro ? "lg-btn-cyan" : "lg-btn-muted"}`}
             title="実機CNC風ライブ座標 DRO の表示切替"
           >
             <Crosshair className="w-3.5 h-3.5 shrink-0" />
@@ -575,7 +537,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
 
         return (
           <div
-            className="pointer-events-auto absolute z-40 w-[248px] bg-[#1b1e26]/98 border border-[#363d4e] rounded-xl shadow-[0_18px_48px_rgba(0,0,0,0.65)] py-1.5 text-[11.5px] text-[#e2e8f0] backdrop-blur-xl select-none"
+            className="liquid-glass-menu pointer-events-auto absolute z-40 w-[248px] rounded-[10px] py-1.5 text-[11.5px] text-[#e2e8f0] select-none"
             style={{ left, top }}
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
@@ -836,15 +798,15 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
         <ToastContainer toasts={toasts} onDismiss={onDismissToast} placement="viewport" />
       )}
 
-      {/* 右下（トレースバー直上）：ミニマル ? 操作ヘルプボタン & ポップオーバー */}
+      {/* 右下（トレースバー直上・DROと対称配置）：リキッドグラス ? 操作ヘルプボタン & ポップオーバー */}
       <div
-        className="pointer-events-auto absolute bottom-[104px] right-4 z-20"
+        className="pointer-events-auto absolute bottom-[88px] right-3 z-20"
         onMouseEnter={() => setHelpOpen(true)}
         onMouseLeave={() => setHelpOpen(false)}
       >
         {helpOpen && (
-          <div className="absolute bottom-8 right-0 w-72 bg-[#1c1d21]/95 border border-[#32363f] rounded-md shadow-2xl p-2.5 text-[11px] backdrop-blur-md">
-            <div className="text-[10.5px] font-semibold text-[#9cdcfe] uppercase tracking-wider border-b border-[#2c2f38] pb-1 mb-1.5">
+          <div className="liquid-glass-menu absolute bottom-9 right-0 w-72 rounded-[9px] p-2.5 text-[11px]">
+            <div className="lg-divider text-[10.5px] font-semibold text-[#9cdcfe] uppercase tracking-wider border-b pb-1 mb-1.5">
               ビュー操作 &amp; ショートカット
             </div>
             <div className="grid grid-cols-[118px_1fr] gap-y-1 gap-x-2 text-[10.5px]">
@@ -869,10 +831,8 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
         )}
         <button
           onClick={() => setHelpOpen((v) => !v)}
-          className={`w-7 h-7 rounded-full border flex items-center justify-center transition-colors shadow-md backdrop-blur-sm ${
-            helpOpen
-              ? "bg-[#0078d4] border-[#38bdf8] text-white"
-              : "bg-[#1f2126]/90 border-[#32363f] text-[#8e95a2] hover:text-white hover:border-[#4b5263]"
+          className={`liquid-glass lg-btn w-7 h-7 rounded-[8px] flex items-center justify-center ${
+            helpOpen ? "lg-btn-blue" : "text-[#94a3b8] hover:text-white"
           }`}
           title="操作ガイド・ショートカットを表示"
         >

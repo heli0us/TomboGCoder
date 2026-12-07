@@ -486,11 +486,83 @@ body,
   animation: cmd-notice-exit-kf 220ms ease-out forwards;
 }
 
-/* Antigravity 風 二重リム・フロスト・カプセル シークバー */
+/* 3D ビューポート共通：フラット＆シャープな静かめリキッドグラス（ダーク / ライト両対応） */
+.liquid-glass {
+  background: rgba(16, 20, 28, 0.54);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+
+.liquid-glass-menu {
+  background: rgba(20, 24, 34, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+}
+
+.lg-divider {
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.lg-sep {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.lg-btn {
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.lg-btn-idle {
+  color: rgba(226, 232, 240, 0.85);
+}
+.lg-btn-idle:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+.lg-btn-muted {
+  color: rgba(156, 168, 186, 0.82);
+}
+.lg-btn-muted:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f8fafc;
+}
+.lg-btn-blue {
+  background: rgba(2, 132, 199, 0.48);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.34);
+}
+.lg-btn-orange {
+  background: rgba(234, 88, 12, 0.52);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(253, 186, 116, 0.34);
+}
+.lg-btn-cyan {
+  background: rgba(56, 189, 248, 0.2);
+  color: #bae6fd;
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.32);
+}
+.lg-btn-purple {
+  background: rgba(167, 139, 250, 0.2);
+  color: #ede9fe;
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.34);
+}
+.lg-btn-fuchsia {
+  background: rgba(232, 121, 249, 0.18);
+  color: #fae8ff;
+  box-shadow: inset 0 0 0 1px rgba(232, 121, 249, 0.32);
+}
+
+/* シャープ目・静かめリキッドグラス シークバー */
 @keyframes tracebar-glow-pulse {
   0%,
   100% {
-    opacity: 0.72;
+    opacity: 0.65;
   }
   50% {
     opacity: 1;
@@ -498,14 +570,14 @@ body,
 }
 
 .tracebar-shell {
-  border-radius: 18px;
-  background: linear-gradient(180deg, rgba(22, 25, 34, 0.92) 0%, rgba(12, 14, 20, 0.95) 100%);
-  border: 1px solid rgba(186, 204, 226, 0.22);
+  border-radius: 10px;
+  background: rgba(16, 20, 28, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.56),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+    0 6px 18px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
   transition: border-color 220ms ease, box-shadow 220ms ease;
 }
 
@@ -513,21 +585,20 @@ body,
   content: "";
   position: absolute;
   top: -1px;
-  left: 22px;
-  right: 22px;
-  height: 1.5px;
+  left: 16px;
+  right: 16px;
+  height: 1px;
   border-radius: 9999px;
   pointer-events: none;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(186, 230, 253, 0.32) 18%,
-    rgba(240, 249, 255, 0.85) 50%,
-    rgba(186, 230, 253, 0.32) 82%,
+    rgba(224, 242, 254, 0.2) 22%,
+    rgba(240, 249, 255, 0.52) 50%,
+    rgba(224, 242, 254, 0.2) 78%,
     transparent 100%
   );
-  filter: drop-shadow(0 0 5px rgba(186, 230, 253, 0.55));
-  opacity: 0.78;
+  opacity: 0.65;
   transition: opacity 220ms ease, background 220ms ease;
 }
 
@@ -595,16 +666,75 @@ body,
   box-shadow: 0 3px 16px rgba(224, 242, 254, 0.42);
 }
 
-.tracebar-frost-svg {
-  color: rgba(226, 240, 255, 0.46);
+html[data-theme="light"] .liquid-glass {
+  background: rgba(250, 252, 255, 0.66) !important;
+  border-color: rgba(15, 23, 42, 0.11) !important;
+  box-shadow:
+    0 3px 12px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: blur(20px) saturate(175%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(175%) !important;
+}
+html[data-theme="light"] .liquid-glass-menu {
+  background: rgba(255, 255, 255, 0.84) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  box-shadow:
+    0 10px 26px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8) !important;
+}
+html[data-theme="light"] .lg-divider {
+  border-color: rgba(15, 23, 42, 0.09) !important;
+}
+html[data-theme="light"] .lg-sep {
+  background: rgba(15, 23, 42, 0.12) !important;
+}
+html[data-theme="light"] .lg-btn-idle {
+  color: #1e293b !important;
+}
+html[data-theme="light"] .lg-btn-idle:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.06) !important;
+  color: #0f172a !important;
+}
+html[data-theme="light"] .lg-btn-muted {
+  color: #475569 !important;
+}
+html[data-theme="light"] .lg-btn-muted:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.06) !important;
+  color: #0f172a !important;
+}
+html[data-theme="light"] .lg-btn-blue {
+  background: rgba(2, 132, 199, 0.85) !important;
+}
+html[data-theme="light"] .lg-btn-orange {
+  background: rgba(234, 88, 12, 0.85) !important;
+}
+html[data-theme="light"] .lg-btn-blue,
+html[data-theme="light"] .lg-btn-blue *,
+html[data-theme="light"] .lg-btn-orange,
+html[data-theme="light"] .lg-btn-orange * {
+  color: #ffffff !important;
+}
+html[data-theme="light"] .lg-btn-cyan {
+  background: rgba(14, 165, 233, 0.16) !important;
+  color: #0369a1 !important;
+}
+html[data-theme="light"] .lg-btn-purple {
+  background: rgba(139, 92, 246, 0.15) !important;
+  color: #5b21b6 !important;
+}
+html[data-theme="light"] .lg-btn-fuchsia {
+  background: rgba(217, 70, 239, 0.15) !important;
+  color: #86198f !important;
 }
 
 html[data-theme="light"] .tracebar-shell {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(241, 245, 249, 0.96) 100%) !important;
-  border-color: rgba(148, 163, 184, 0.52) !important;
+  background: rgba(250, 252, 255, 0.68) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
   box-shadow:
-    0 10px 26px rgba(15, 23, 42, 0.13),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+    0 5px 16px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78) !important;
+  backdrop-filter: blur(22px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(180%) !important;
 }
 html[data-theme="light"] .tracebar-shell::before {
   background: linear-gradient(
@@ -625,9 +755,6 @@ html[data-theme="light"] .tracebar-play-btn-idle {
 html[data-theme="light"] .tracebar-play-btn-idle * {
   color: #ffffff !important;
 }
-html[data-theme="light"] .tracebar-frost-svg {
-  color: rgba(2, 132, 199, 0.22);
-}
 html[data-theme="light"] .tracebar-shell[data-break="true"] {
   border-color: rgba(239, 68, 68, 0.52) !important;
   box-shadow:
@@ -642,6 +769,41 @@ html[data-theme="light"] .tracebar-break-pill {
 }
 html[data-theme="light"] .tracebar-break-tag {
   color: #dc2626 !important;
+}
+
+/* グラス効果 OFF（ソリッド表示：透明度とぼかしを無効化・ダーク / ライト両対応） */
+html[data-glass="off"] .liquid-glass,
+html[data-glass="off"] .tracebar-shell {
+  background: #1b1e25 !important;
+  border-color: #303642 !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-glass="off"] .liquid-glass-menu {
+  background: #1e2129 !important;
+  border-color: #383f4d !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-glass="off"] .tracebar-shell::before {
+  opacity: 0 !important;
+}
+html[data-glass="off"] .tracebar-shell[data-playing="true"]::before,
+html[data-glass="off"] .tracebar-shell[data-break="true"]::before {
+  opacity: 0.75 !important;
+}
+html[data-glass="off"][data-theme="light"] .liquid-glass,
+html[data-glass="off"][data-theme="light"] .tracebar-shell {
+  background: #ffffff !important;
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08) !important;
+}
+html[data-glass="off"][data-theme="light"] .liquid-glass-menu {
+  background: #ffffff !important;
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.12) !important;
 }
 
 /* スタートアップ画面の背景グリッド（ダーク / ライト両対応） */

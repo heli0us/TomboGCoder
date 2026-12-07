@@ -243,6 +243,10 @@ export function normalizeAppPreferences(raw: Partial<AppPreferences> | null | un
       p.uiTheme === "dark" || p.uiTheme === "light" || p.uiTheme === "system"
         ? p.uiTheme
         : DEFAULT_APP_PREFERENCES.uiTheme,
+    liquidGlass:
+      typeof p.liquidGlass === "boolean"
+        ? p.liquidGlass
+        : DEFAULT_APP_PREFERENCES.liquidGlass,
     uiScale: clampNum(p.uiScale, 0.8, 1.5, DEFAULT_APP_PREFERENCES.uiScale),
     enableTabMode:
       typeof p.enableTabMode === "boolean"
