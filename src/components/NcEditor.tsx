@@ -30,6 +30,8 @@ import {
 } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
 import {
+  findNextCentered,
+  findPreviousCentered,
   openScopedReplacePanel,
   openScopedSearchPanel,
   scopedSearchExtension,
@@ -671,10 +673,23 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
         histComp.of(history()),
         JAPANESE_SEARCH_PHRASES,
         scopedSearchExtension(),
+        EditorView.scrollMargins.of(() => ({ top: 28, bottom: 52 })),
         keymap.of([
           { key: "Mod-f", run: (v) => openScopedSearchPanel(v), scope: "editor search-panel" },
           { key: "Mod-h", run: openScopedReplacePanel, scope: "editor search-panel" },
           { key: "Mod-Alt-f", run: openScopedReplacePanel, scope: "editor search-panel" },
+          {
+            key: "F3",
+            run: findNextCentered,
+            shift: findPreviousCentered,
+            scope: "editor search-panel",
+          },
+          {
+            key: "Mod-g",
+            run: findNextCentered,
+            shift: findPreviousCentered,
+            scope: "editor search-panel",
+          },
           ...defaultKeymap,
           ...historyKeymap,
           ...searchKeymap,

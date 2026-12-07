@@ -48,6 +48,8 @@ body,
 /* CodeMirror 6 コンテナ調整 */
 .cm-editor {
   height: 100%;
+  display: flex !important;
+  flex-direction: column !important;
   background-color: #1f1f1f !important;
   font-family: var(--nc-editor-font-family, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Courier New", monospace) !important;
   font-size: var(--nc-editor-font-size, 13px);
@@ -57,8 +59,13 @@ body,
   outline: none !important;
 }
 .cm-scroller {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
   overflow: auto;
   font-family: var(--nc-editor-font-family, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Courier New", monospace) !important;
+}
+.cm-content {
+  padding-bottom: 56px !important;
 }
 .cm-content,
 .cm-line,
@@ -477,6 +484,164 @@ body,
 
 .cmd-notice-exit {
   animation: cmd-notice-exit-kf 220ms ease-out forwards;
+}
+
+/* Antigravity 風 二重リム・フロスト・カプセル シークバー */
+@keyframes tracebar-glow-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.tracebar-shell {
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(22, 25, 34, 0.92) 0%, rgba(12, 14, 20, 0.95) 100%);
+  border: 1px solid rgba(186, 204, 226, 0.22);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.tracebar-shell::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 22px;
+  right: 22px;
+  height: 1.5px;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(186, 230, 253, 0.32) 18%,
+    rgba(240, 249, 255, 0.85) 50%,
+    rgba(186, 230, 253, 0.32) 82%,
+    transparent 100%
+  );
+  filter: drop-shadow(0 0 5px rgba(186, 230, 253, 0.55));
+  opacity: 0.78;
+  transition: opacity 220ms ease, background 220ms ease;
+}
+
+.tracebar-shell[data-playing="true"] {
+  border-color: rgba(125, 211, 252, 0.34);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.6),
+    0 0 20px rgba(56, 189, 248, 0.14),
+    inset 0 1px 0 rgba(224, 242, 254, 0.2);
+}
+
+.tracebar-shell[data-playing="true"]::before {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(125, 211, 252, 0.45) 18%,
+    rgba(240, 249, 255, 0.96) 50%,
+    rgba(186, 230, 253, 0.5) 82%,
+    transparent 100%
+  );
+  filter: drop-shadow(0 0 7px rgba(186, 230, 253, 0.7));
+  animation: tracebar-glow-pulse 2.4s ease-in-out infinite;
+}
+
+.tracebar-shell[data-break="true"] {
+  border-color: rgba(248, 113, 113, 0.46);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.62),
+    0 0 22px rgba(239, 68, 68, 0.18),
+    inset 0 1px 0 rgba(254, 202, 202, 0.22);
+}
+
+.tracebar-shell[data-break="true"]::before {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(239, 68, 68, 0.52) 18%,
+    rgba(254, 226, 226, 0.95) 50%,
+    rgba(239, 68, 68, 0.52) 82%,
+    transparent 100%
+  );
+  filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.72));
+  animation: tracebar-glow-pulse 2s ease-in-out infinite;
+}
+
+.tracebar-break-pill {
+  background: rgba(127, 29, 29, 0.32);
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  color: #fecaca;
+  box-shadow: inset 0 1px 0 rgba(254, 226, 226, 0.12);
+}
+.tracebar-break-tag {
+  color: #f87171;
+}
+
+.tracebar-play-btn-idle {
+  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 100%);
+  color: #0f172a;
+  box-shadow:
+    0 2px 12px rgba(248, 250, 252, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.tracebar-play-btn-idle:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  box-shadow: 0 3px 16px rgba(224, 242, 254, 0.42);
+}
+
+.tracebar-frost-svg {
+  color: rgba(226, 240, 255, 0.46);
+}
+
+html[data-theme="light"] .tracebar-shell {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(241, 245, 249, 0.96) 100%) !important;
+  border-color: rgba(148, 163, 184, 0.52) !important;
+  box-shadow:
+    0 10px 26px rgba(15, 23, 42, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+html[data-theme="light"] .tracebar-shell::before {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(56, 189, 248, 0.35) 20%,
+    rgba(14, 165, 233, 0.75) 50%,
+    rgba(56, 189, 248, 0.35) 80%,
+    transparent 100%
+  );
+  filter: drop-shadow(0 0 4px rgba(14, 165, 233, 0.35));
+}
+html[data-theme="light"] .tracebar-play-btn-idle {
+  background: linear-gradient(135deg, #0284c7 0%, #0ea5e9 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 3px 12px rgba(2, 132, 199, 0.32) !important;
+}
+html[data-theme="light"] .tracebar-play-btn-idle * {
+  color: #ffffff !important;
+}
+html[data-theme="light"] .tracebar-frost-svg {
+  color: rgba(2, 132, 199, 0.22);
+}
+html[data-theme="light"] .tracebar-shell[data-break="true"] {
+  border-color: rgba(239, 68, 68, 0.52) !important;
+  box-shadow:
+    0 10px 26px rgba(15, 23, 42, 0.14),
+    0 0 16px rgba(239, 68, 68, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+html[data-theme="light"] .tracebar-break-pill {
+  background: rgba(254, 226, 226, 0.85) !important;
+  border-color: rgba(248, 113, 113, 0.55) !important;
+  color: #991b1b !important;
+}
+html[data-theme="light"] .tracebar-break-tag {
+  color: #dc2626 !important;
 }
 
 /* スタートアップ画面の背景グリッド（ダーク / ライト両対応） */
@@ -922,7 +1087,9 @@ html[data-theme="light"] :is(
 html[data-theme="light"] :is(
   [class~="text-[#f87171]"],
   [class~="text-[#fca5a5]"],
+  [class~="text-[#fda4af]"],
   [class~="text-[#fecaca]"],
+  [class~="text-[#fecdd3]"],
   [class~="text-[#fee2e2]"]
 ) {
   color: #b91c1c !important;

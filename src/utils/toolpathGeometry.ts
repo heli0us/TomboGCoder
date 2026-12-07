@@ -628,6 +628,26 @@ export interface TypedOutlinePolyline {
   points: Point3[];
 }
 
+/**
+ * 丸ノコ (C-SAW) の刃センター位置シフト量 (ox, oy) を算出する。
+ * - C0 (水平カット |dx| >= |dy|): 機械座標 +Y 方向へ offset シフト（上端 +(r+offset), 下端 -(r-offset)）
+ * - C90 (垂直カット |dy| > |dx|): 機械座標 -X 方向へ offset シフト（左端 -(r+offset), 右端 +(r-offset)）
+ * 往復カットでも C 軸角は固定のため、進行方向の反転によらず機械座標基準で一貫する。
+ */
+export function computeSawCenterShift(
+  seg: PathSegment,
+  dx: number,
+  dy: number,
+): { ox: number; oy: number } {
+  if (seg.modalState.toolShape !== "saw") return { ox: 0, oy: 0 };
+  const offset = seg.modalState.toolCenterOffset ?? 0;
+  if (Math.abs(offset) < 1e-6) return { ox: 0, oy: 0 };
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return { ox: 0, oy: offset };
+  }
+  return { ox: -offset, oy: 0 };
+}
+
 /** 1セグメント分の工具径外周ポリライン列を役割（outer/inner/side/hole）付きで返す */
 export function getSegmentTypedOutlines(seg: PathSegment): TypedOutlinePolyline[] {
   const isCutXY =
@@ -678,16 +698,17 @@ export function getSegmentTypedOutlines(seg: PathSegment): TypedOutlinePolyline[
     const dy = p1.y - p0.y;
     const len = Math.hypot(dx, dy);
     if (len < 1e-4) continue;
+    const { ox, oy } = computeSawCenterShift(seg, dx, dy);
     const nx = (-dy / len) * r;
     const ny = (dx / len) * r;
 
     if (!skipLeft) {
-      if (leftPts.length === 0) leftPts.push({ x: p0.x + nx, y: p0.y + ny, z: p0.z });
-      leftPts.push({ x: p1.x + nx, y: p1.y + ny, z: p1.z });
+      if (leftPts.length === 0) leftPts.push({ x: p0.x + ox + nx, y: p0.y + oy + ny, z: p0.z });
+      leftPts.push({ x: p1.x + ox + nx, y: p1.y + oy + ny, z: p1.z });
     }
     if (!skipRight) {
-      if (rightPts.length === 0) rightPts.push({ x: p0.x - nx, y: p0.y - ny, z: p0.z });
-      rightPts.push({ x: p1.x - nx, y: p1.y - ny, z: p1.z });
+      if (rightPts.length === 0) rightPts.push({ x: p0.x + ox - nx, y: p0.y + oy - ny, z: p0.z });
+      rightPts.push({ x: p1.x + ox - nx, y: p1.y + oy - ny, z: p1.z });
     }
   }
 
@@ -1040,16 +1061,21 @@ export function buildClippedToolWidthLines(
     let hadHorizontalStep = false;
 
     for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[i];
-      const p1 = pts[i + 1];
-      const dx = p1.x - p0.x;
-      const dy = p1.y - p0.y;
+      const rawP0 = pts[i];
+      const rawP1 = pts[i + 1];
+      const dx = rawP1.x - rawP0.x;
+      const dy = rawP1.y - rawP0.y;
       const len = Math.hypot(dx, dy);
       if (len < 1e-4) {
         flushChain();
         continue;
       }
       hadHorizontalStep = true;
+      const { ox, oy } = computeSawCenterShift(seg, dx, dy);
+      const p0: Point3 =
+        ox !== 0 || oy !== 0 ? { x: rawP0.x + ox, y: rawP0.y + oy, z: rawP0.z } : rawP0;
+      const p1: Point3 =
+        ox !== 0 || oy !== 0 ? { x: rawP1.x + ox, y: rawP1.y + oy, z: rawP1.z } : rawP1;
 
       if (chain.length > 0) {
         const prev = chain[chain.length - 1];
@@ -1217,21 +1243,36 @@ export function buildPartialToolWidthPositions(
     const len = Math.hypot(dx, dy);
     if (len < 1e-4) continue;
     hasHorizontal = true;
+    const { ox, oy } = computeSawCenterShift(seg, dx, dy);
     const tx = dx / len;
     const ty = dy / len;
     const nx = -ty;
     const ny = tx;
     lastNx = nx;
     lastNy = ny;
-    tipPt = p1;
+    tipPt = new THREE.Vector3(p1.x + ox, p1.y + oy, p1.z);
 
     const z0 = p0.z - 0.015;
     const z1 = p1.z - 0.015;
     if (!skipLeft) {
-      pos.push(p0.x + nx * r, p0.y + ny * r, z0, p1.x + nx * r, p1.y + ny * r, z1);
+      pos.push(
+        p0.x + ox + nx * r,
+        p0.y + oy + ny * r,
+        z0,
+        p1.x + ox + nx * r,
+        p1.y + oy + ny * r,
+        z1,
+      );
     }
     if (!skipRight) {
-      pos.push(p0.x - nx * r, p0.y - ny * r, z0, p1.x - nx * r, p1.y - ny * r, z1);
+      pos.push(
+        p0.x + ox - nx * r,
+        p0.y + oy - ny * r,
+        z0,
+        p1.x + ox - nx * r,
+        p1.y + oy - ny * r,
+        z1,
+      );
     }
   }
 
@@ -1518,16 +1559,21 @@ export function buildToolWidthFillMesh(
     let hadHorizontalStep = false;
 
     for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[i];
-      const p1 = pts[i + 1];
-      const dx = p1.x - p0.x;
-      const dy = p1.y - p0.y;
+      const rawP0 = pts[i];
+      const rawP1 = pts[i + 1];
+      const dx = rawP1.x - rawP0.x;
+      const dy = rawP1.y - rawP0.y;
       const len = Math.hypot(dx, dy);
       if (len < 1e-4) {
         flushChain();
         continue;
       }
       hadHorizontalStep = true;
+      const { ox, oy } = computeSawCenterShift(seg, dx, dy);
+      const p0: Point3 =
+        ox !== 0 || oy !== 0 ? { x: rawP0.x + ox, y: rawP0.y + oy, z: rawP0.z } : rawP0;
+      const p1: Point3 =
+        ox !== 0 || oy !== 0 ? { x: rawP1.x + ox, y: rawP1.y + oy, z: rawP1.z } : rawP1;
 
       if (chain.length > 0) {
         const prev = chain[chain.length - 1];
@@ -1648,6 +1694,29 @@ export function rebuildToolMeshes(group: THREE.Group, diameter: number, shape: T
     bodyGeo.rotateX(Math.PI / 2);
     bodyGeo.translate(0, 0, tipHeight + (fluteLen - tipHeight) * 0.5);
     fluteGroup.add(new THREE.Mesh(bodyGeo, fluteMat));
+  } else if (shape === "saw") {
+    // 丸ノコ (C-SAW)：刃厚 dia の垂直ディスクブレード＋中心フランジ
+    const bladeRadius = Math.max(18, dia * 5.5);
+    const bladeGeo = new THREE.CylinderGeometry(bladeRadius, bladeRadius, dia, 28);
+    bladeGeo.translate(0, 0, bladeRadius);
+    fluteGroup.add(new THREE.Mesh(bladeGeo, fluteMat));
+
+    const flangeGeo = new THREE.CylinderGeometry(
+      bladeRadius * 0.34,
+      bladeRadius * 0.34,
+      dia + 2.2,
+      18,
+    );
+    fluteGroup.add(
+      new THREE.Mesh(
+        flangeGeo.translate(0, 0, bladeRadius),
+        new THREE.MeshStandardMaterial({
+          color: 0x94a3b8,
+          metalness: 0.72,
+          roughness: 0.28,
+        }),
+      ),
+    );
   } else {
     const bodyGeo = new THREE.CylinderGeometry(radius, radius, fluteLen, 16);
     bodyGeo.rotateX(Math.PI / 2);

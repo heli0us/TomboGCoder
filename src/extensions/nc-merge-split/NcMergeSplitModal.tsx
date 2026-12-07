@@ -1112,9 +1112,9 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
                   type="button"
                   disabled={!mergeAnalysis.mergedText || mergeBusy}
                   onClick={() => void handleSaveMerged()}
-                  className="px-4 py-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0ea5e9] disabled:opacity-40 text-white font-semibold flex items-center gap-1.5 text-[11.5px] transition-colors"
+                  className="min-w-[160px] px-5 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0ea5e9] disabled:opacity-40 text-white font-semibold flex items-center justify-center gap-1.5 text-[12.5px] shadow-sm transition-colors"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-4 h-4" />
                   <span>{mergeBusy ? "保存中..." : "結合ファイルを保存..."}</span>
                 </button>
               </div>
@@ -1683,9 +1683,9 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
                   type="button"
                   disabled={selectedSplitItems.length === 0 || splitBusy}
                   onClick={() => void handleExportSplitBatch()}
-                  className="px-4 py-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0ea5e9] disabled:opacity-40 text-white font-semibold flex items-center gap-1.5 text-[11.5px] shrink-0 transition-colors"
+                  className="min-w-[180px] px-5 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0ea5e9] disabled:opacity-40 text-white font-semibold flex items-center justify-center gap-1.5 text-[12.5px] shrink-0 shadow-sm transition-colors"
                 >
-                  <FolderOutput className="w-3.5 h-3.5" />
+                  <FolderOutput className="w-4 h-4" />
                   <span>
                     {splitBusy
                       ? "書き出し中..."

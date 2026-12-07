@@ -72,29 +72,29 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
           </p>
         </div>
 
-        <div className="px-5 py-3 bg-[#191c26] border-t border-[#252a37] flex items-center justify-end gap-2">
+        <div className="px-5 py-3.5 bg-[#191c26] border-t border-[#252a37] flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onCancel}
-            className="px-3.5 py-1.5 rounded-lg bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[#d4d4d4] transition-colors"
+            className="min-w-[96px] px-4 py-2 rounded-xl bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[12.5px] font-medium text-[#d4d4d4] transition-colors"
           >
             キャンセル
           </button>
           <button
             type="button"
             onClick={onDiscardAndContinue}
-            className="px-3.5 py-1.5 rounded-lg bg-[#5a1d1d] hover:bg-[#7f1d1d] text-[#fecaca] border border-[#be1100]/70 flex items-center gap-1.5 transition-colors"
+            className="min-w-[120px] px-4 py-2 rounded-xl bg-[#5a1d1d] hover:bg-[#7f1d1d] text-[12.5px] font-medium text-[#fecaca] border border-[#be1100]/70 flex items-center justify-center gap-1.5 transition-colors"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-4 h-4" />
             保存せず破棄
           </button>
           <button
             type="button"
             onClick={onSaveAndContinue}
             autoFocus
-            className="px-4 py-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0ea5e9] text-white font-semibold flex items-center gap-1.5 transition-colors"
+            className="min-w-[128px] px-5 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0ea5e9] text-[12.5px] text-white font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
           >
-            <Save className="w-3.5 h-3.5" />
+            <Save className="w-4 h-4" />
             保存して続行
           </button>
         </div>
@@ -242,20 +242,20 @@ export const DropActionModal: React.FC<DropActionModalProps> = ({
             <button
               type="button"
               onClick={() => onAppendToEnd(stripPercent)}
-              className="px-3 py-1.5 rounded-lg bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[#e2e8f0] hover:text-white flex items-center gap-1.5 text-[11.5px] font-medium transition-colors"
+              className="px-4 py-2 rounded-xl bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[#e2e8f0] hover:text-white flex items-center gap-1.5 text-[12px] font-medium transition-colors"
               title="現在のプログラムの末尾にサブプログラム等として連結する"
             >
-              <FilePlus2 className="w-3.5 h-3.5 text-[#4ade80]" />
+              <FilePlus2 className="w-4 h-4 text-[#4ade80]" />
               末尾に追記
             </button>
           </div>
         </div>
 
-        <div className="px-5 py-3 bg-[#191c26] border-t border-[#252a37] flex justify-end">
+        <div className="px-5 py-3.5 bg-[#191c26] border-t border-[#252a37] flex justify-end">
           <button
             type="button"
             onClick={onCancel}
-            className="px-4 py-1.5 rounded-lg bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[#d4d4d4] transition-colors"
+            className="min-w-[104px] px-5 py-2 rounded-xl bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[12.5px] font-medium text-[#d4d4d4] transition-colors"
           >
             キャンセル
           </button>
@@ -335,11 +335,11 @@ export const ConfirmMultiTabCloseModal: React.FC<ConfirmMultiTabCloseModalProps>
           </label>
         </div>
 
-        <div className="px-5 py-3 bg-[#191c26] border-t border-[#252a37] flex items-center justify-end gap-2">
+        <div className="px-5 py-3.5 bg-[#191c26] border-t border-[#252a37] flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onCancel}
-            className="px-3.5 py-1.5 rounded-lg bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[#d4d4d4] transition-colors"
+            className="min-w-[96px] px-4 py-2 rounded-xl bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[12.5px] font-medium text-[#d4d4d4] transition-colors"
           >
             キャンセル
           </button>
@@ -347,7 +347,7 @@ export const ConfirmMultiTabCloseModal: React.FC<ConfirmMultiTabCloseModalProps>
             type="button"
             onClick={() => onConfirmClose(dontAskAgain)}
             autoFocus
-            className="px-4 py-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0ea5e9] text-white font-semibold transition-colors"
+            className="min-w-[140px] px-5 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0ea5e9] text-[12.5px] text-white font-semibold shadow-sm transition-colors"
           >
             すべて閉じて終了
           </button>

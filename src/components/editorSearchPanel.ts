@@ -170,6 +170,26 @@ function computeMatchStats(
   return { total, current, overflow };
 }
 
+/** 検索ヒット位置がエディタ上端・下端（下部バー付近）に隠れないよう画面中央へ余裕を持ってスクロール */
+export function scrollSearchMatchIntoView(view: EditorView): void {
+  const sel = view.state.selection.main;
+  view.dispatch({
+    effects: EditorView.scrollIntoView(sel, { y: "center", yMargin: 56 }),
+  });
+}
+
+export function findNextCentered(view: EditorView): boolean {
+  const ok = findNext(view);
+  if (ok) scrollSearchMatchIntoView(view);
+  return ok;
+}
+
+export function findPreviousCentered(view: EditorView): boolean {
+  const ok = findPrevious(view);
+  if (ok) scrollSearchMatchIntoView(view);
+  return ok;
+}
+
 /** 検索パネルの入力欄へ確実にフォーカスを当てる（パネル生成直後のフレームにも追従） */
 function focusSearchInput(view: EditorView, focusReplace = false): void {
   const applyFocus = () => {
@@ -424,7 +444,7 @@ function createCustomSearchPanel(view: EditorView): Panel {
     "前の一致へ (Shift+Enter / Shift+F3)",
     () => {
       commitQuery();
-      findPrevious(view);
+      findPreviousCentered(view);
     },
   );
   const nextBtn = makeIconBtn(
@@ -432,7 +452,7 @@ function createCustomSearchPanel(view: EditorView): Panel {
     "次の一致へ (Enter / F3)",
     () => {
       commitQuery();
-      findNext(view);
+      findNextCentered(view);
     },
   );
   // 選択範囲内トグルボタン（VS Code の "Find in Selection" アイコン）
@@ -516,13 +536,15 @@ function createCustomSearchPanel(view: EditorView): Panel {
       return;
     }
     if (stats.current === 0) {
-      findNext(view);
+      findNextCentered(view);
       // 選択後にそのまま1件置換まで完了させる（1クリック空振り防止）
       if (view.state.selection.main.from !== sel.from || view.state.selection.main.to !== sel.to) {
         replaceNext(view);
+        scrollSearchMatchIntoView(view);
       }
     } else {
       replaceNext(view);
+      scrollSearchMatchIntoView(view);
     }
     if (view.state.doc.toString() !== before) {
       setFlash("1件置換しました", "info", 1400);
@@ -617,8 +639,8 @@ function createCustomSearchPanel(view: EditorView): Panel {
     if (e.key === "Enter") {
       e.preventDefault();
       commitQuery();
-      if (e.shiftKey) findPrevious(view);
-      else findNext(view);
+      if (e.shiftKey) findPreviousCentered(view);
+      else findNextCentered(view);
     } else if (e.key === "Escape") {
       e.preventDefault();
       closeSearchPanel(view);

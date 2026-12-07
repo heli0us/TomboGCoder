@@ -220,6 +220,7 @@ export const ToolCommentRulesSection: React.FC<ToolCommentRulesSectionProps> = (
                           <option value="drill">ドリル</option>
                           <option value="chamfer">面取/テーパー</option>
                           <option value="tap">タップ</option>
+                          <option value="saw">丸ノコ (C-SAW)</option>
                         </select>
                       </div>
                     </div>
@@ -273,6 +274,7 @@ export const ToolCommentRulesSection: React.FC<ToolCommentRulesSectionProps> = (
                   <option value="drill">ドリル</option>
                   <option value="chamfer">面取/テーパー</option>
                   <option value="tap">タップ</option>
+                  <option value="saw">丸ノコ (C-SAW)</option>
                 </select>
                 <button
                   onClick={handleAddRule}

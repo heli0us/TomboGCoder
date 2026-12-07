@@ -155,4 +155,5 @@ export const TOOL_SHAPE_COLORS: Record<ToolShape, number> = {
   drill: 0xfbbf24,
   chamfer: 0xfb923c,
   tap: 0xc084fc,
+  saw: 0xf43f5e,
 };

@@ -2098,14 +2098,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               onResetPreferences();
                               setConfirmResetAll(false);
                             }}
-                            className="px-2.5 py-1 rounded-md bg-[#b91c1c] hover:bg-[#dc2626] text-white text-[11px] font-medium transition-colors"
+                            className="px-3.5 py-1.5 rounded-lg bg-[#b91c1c] hover:bg-[#dc2626] text-white text-[12px] font-medium transition-colors"
                           >
                             リセット実行
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmResetAll(false)}
-                            className="px-2 py-1 rounded-md bg-[#232836] text-[#94a3b8] hover:text-white text-[11px]"
+                            className="px-3.5 py-1.5 rounded-lg bg-[#232836] hover:bg-[#2d3447] border border-[#363e52] text-[#cbd5e1] hover:text-white text-[12px] font-medium transition-colors"
                           >
                             キャンセル
                           </button>
@@ -2147,7 +2147,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* フッター */}
-        <div className="px-5 py-2.5 border-t border-[#252a37] bg-[#191c26] flex items-center justify-between gap-3 shrink-0 text-[11px]">
+        <div className="px-5 py-3 border-t border-[#252a37] bg-[#191c26] flex items-center justify-between gap-3 shrink-0 text-[11.5px]">
           <div className="flex items-center gap-3">
             <span className="text-[#788296]">すべての変更は自動で保存されます</span>
             {!normalizedQuery && (
@@ -2164,7 +2164,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0ea5e9] text-white font-medium transition-colors"
+            className="min-w-[100px] px-5 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0ea5e9] text-[12.5px] text-white font-semibold shadow-sm transition-colors"
           >
             閉じる
           </button>

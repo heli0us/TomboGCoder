@@ -25,12 +25,14 @@ export interface Diagnostic {
   message: string;
 }
 
-export type ToolShape = "endmill" | "ball" | "drill" | "chamfer" | "tap";
+export type ToolShape = "endmill" | "ball" | "drill" | "chamfer" | "tap" | "saw";
 
 export interface ToolSpec {
   diameter: number;
   shape: ToolShape;
   name: string;
+  /** 丸ノコ (C-SAW) 等の刃センターシフト量 (mm: 0=中央、正値でC0:+Y / C90:-X側へシフト) */
+  centerOffset?: number;
 }
 
 export interface ModalSnapshot {
@@ -50,6 +52,8 @@ export interface ModalSnapshot {
   toolDiameter: number;
   toolShape: ToolShape;
   toolName: string;
+  /** 丸ノコ (C-SAW) 等の刃センターシフト量 (mm) */
+  toolCenterOffset?: number;
 }
 
 export interface PathSegment {
@@ -501,6 +505,8 @@ export function toolShapeLabel(shape: ToolShape): string {
       return "面取/センター";
     case "tap":
       return "タップ";
+    case "saw":
+      return "丸ノコ (C-SAW)";
   }
 }
 

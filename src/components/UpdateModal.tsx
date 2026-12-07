@@ -179,20 +179,20 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         </div>
 
         {/* フッターボタン */}
-        <div className="px-4 py-2.5 bg-[#1e1e1e] border-t border-[#2f2f32] flex items-center justify-end gap-2">
+        <div className="px-5 py-3.5 bg-[#1e1e1e] border-t border-[#2f2f32] flex items-center justify-end gap-2.5">
           {state === "available" && (
             <>
               <button
                 onClick={onClose}
-                className="px-3 py-1.5 rounded bg-[#2d2d30] hover:bg-[#3c3c3c] text-[#d4d4d4] transition-colors"
+                className="min-w-[96px] px-4 py-2 rounded-xl bg-[#2d2d30] hover:bg-[#3c3c3c] border border-[#3e3e42] text-[12.5px] font-medium text-[#d4d4d4] transition-colors"
               >
                 あとで
               </button>
               <button
                 onClick={onStartInstall}
-                className="px-3.5 py-1.5 rounded bg-[#0078d4] hover:bg-[#1a8ad4] text-white font-semibold flex items-center gap-1.5 transition-colors"
+                className="min-w-[150px] px-5 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0ea5e9] text-[12.5px] text-white font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
               >
-                <ArrowDownToLine className="w-3.5 h-3.5" />
+                <ArrowDownToLine className="w-4 h-4" />
                 <span>今すぐ更新して再起動</span>
               </button>
             </>
@@ -202,14 +202,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <>
               <button
                 onClick={onCheckAgain}
-                className="px-3 py-1.5 rounded bg-[#2d2d30] hover:bg-[#3c3c3c] text-[#e2e8f0] flex items-center gap-1.5 transition-colors"
+                className="min-w-[96px] px-4 py-2 rounded-xl bg-[#2d2d30] hover:bg-[#3c3c3c] border border-[#3e3e42] text-[12.5px] font-medium text-[#e2e8f0] flex items-center justify-center gap-1.5 transition-colors"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-4 h-4" />
                 <span>再確認</span>
               </button>
               <button
                 onClick={onClose}
-                className="px-3.5 py-1.5 rounded bg-[#0078d4] hover:bg-[#1a8ad4] text-white font-semibold transition-colors"
+                className="min-w-[100px] px-5 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0ea5e9] text-[12.5px] text-white font-semibold shadow-sm transition-colors"
               >
                 閉じる
               </button>

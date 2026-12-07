@@ -643,6 +643,7 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
                         <option value="drill">ドリル</option>
                         <option value="chamfer">面取/センター</option>
                         <option value="tap">タップ</option>
+                        <option value="saw">丸ノコ (C-SAW)</option>
                       </select>
                       <button
                         onClick={() => deleteToolSpec(tNum)}
@@ -689,6 +690,70 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
                       className="w-full bg-[#252526] border border-[#3c3c3c] rounded px-1.5 py-0.5 text-[11px] text-[#cbd5e1] focus:outline-none focus:border-[#0078d4]"
                     />
                   </div>
+
+                  {/* 丸ノコ (C-SAW) 専用：ノコのセンター位置（外形スナップ基準）設定 */}
+                  {(spec.shape === "saw" || /saw|ノコ/i.test(spec.name)) && (() => {
+                    const sawOffset = manualSpec?.centerOffset ?? spec.centerOffset ?? 0;
+                    const half = spec.diameter * 0.5;
+                    const plusEdge = half + sawOffset;
+                    const minusEdge = half - sawOffset;
+                    const applySawOffset = (nextOffset: number) => {
+                      const rounded = Math.round(nextOffset * 1000) / 1000;
+                      setToolSpec(tNum, { shape: "saw", centerOffset: rounded });
+                    };
+                    return (
+                      <div className="pt-1.5 border-t border-[#2b2e38] space-y-1.5 text-[10px]">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span
+                            className="text-[#fda4af] font-medium"
+                            title="C-SAW のプログラム基準点からノコ刃センターまでのシフト量 (mm)。外形表示と外形スナップへ反映されます。"
+                          >
+                            ノコセンター位置 (mm)
+                          </span>
+                          <input
+                            type="number"
+                            step={0.1}
+                            value={sawOffset}
+                            onChange={(e) => applySawOffset(parseFloat(e.target.value) || 0)}
+                            className="w-20 bg-[#252526] border border-[#3c3c3c] rounded px-1.5 py-0.5 font-mono text-right text-white text-[10.5px] focus:outline-none focus:border-[#f43f5e]"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[9.5px] font-mono text-[#94a3b8]">
+                          <span>外形配分 (C0:+Y / C90:-X)</span>
+                          <span className="text-[#cbd5e1]">
+                            +{plusEdge.toFixed(2)} / -{minusEdge.toFixed(2)} mm
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(
+                            [
+                              ["中央 0", 0],
+                              ["RF +1.5", 1.5],
+                              ["FF +1.3", 1.3],
+                              [`-端`, -half],
+                              [`+端`, half],
+                            ] as const
+                          ).map(([label, val]) => {
+                            const active = Math.abs(sawOffset - val) < 1e-3 && spec.shape === "saw";
+                            return (
+                              <button
+                                key={label}
+                                type="button"
+                                onClick={() => applySawOffset(val)}
+                                className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] transition-colors ${
+                                  active
+                                    ? "bg-[#e11d48]/30 border border-[#fb7185]/70 text-[#fecdd3]"
+                                    : "bg-[#252526] hover:bg-[#323236] border border-[#36363c] text-[#94a3b8] hover:text-white"
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -728,6 +793,7 @@ export const MachineProfilePanel: React.FC<MachineProfilePanelProps> = ({
                 <option value="drill">ドリル</option>
                 <option value="chamfer">面取</option>
                 <option value="tap">タップ</option>
+                <option value="saw">丸ノコ (C-SAW)</option>
               </select>
               <input
                 type="text"

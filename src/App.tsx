@@ -3450,6 +3450,8 @@ export function App() {
             {/* 右ペイン：3D/2D ツールパスビューポート */}
             <div className="flex-1 h-full min-w-[280px]">
               <ToolpathViewport
+                documentId={activeTab?.id ?? "default"}
+                documentKey={documentOpenSeq}
                 programSegments={effectiveResult?.programSegments ?? []}
                 compensatedSegments={effectiveResult?.compensatedSegments ?? []}
                 diagnostics={effectiveResult?.diagnostics ?? []}
@@ -3478,8 +3480,10 @@ export function App() {
                 playbackSpeed={playbackSpeed}
                 onChangePlaybackSpeed={handleChangePlaybackSpeed}
                 skipToolChangeTime={skipToolChangeTime}
-                onToggleSkipToolChangeTime={handleToggleSkipToolChangeTime}
                 breakpoints={breakpoints}
+                onToggleBreakpoint={handleToggleBreakpoint}
+                onJumpToLine={jumpToLine}
+                onNotify={showToast}
                 autoBreak={autoBreak}
                 breakReason={breakReason}
                 onBreakHit={(idx, reason) => {

@@ -98,10 +98,13 @@ pub struct ModalSnapshot {
     pub h_number: u32,
     /// 実工具直径（T番号基準）
     pub tool_diameter: f64,
-    /// 工具形状 ("endmill" | "ball" | "drill" | "chamfer" | "tap")
+    /// 工具形状 ("endmill" | "ball" | "drill" | "chamfer" | "tap" | "saw")
     pub tool_shape: String,
     /// 工具名
     pub tool_name: String,
+    /// 丸ノコ (C-SAW) 等の刃センターシフト量 (mm: 0=中央、正値でC0:+Y / C90:-X側へシフト)
+    #[serde(default)]
+    pub tool_center_offset: f64,
 }
 
 /// T番号ごとの工具仕様（工具マガジン設定）
@@ -113,6 +116,9 @@ pub struct ToolSpec {
     pub shape: String,
     #[serde(default)]
     pub name: String,
+    /// 丸ノコ (C-SAW) 等の刃センターシフト量 (mm: 0=刃厚中央)
+    #[serde(default)]
+    pub center_offset: f64,
 }
 
 fn default_tool_shape() -> String {
@@ -374,6 +380,7 @@ impl Default for MachineConfig {
                 diameter: 10.0,
                 shape: "endmill".to_string(),
                 name: "フラットEM Ø10".to_string(),
+                center_offset: 0.0,
             },
         );
         tools.insert(
@@ -382,6 +389,7 @@ impl Default for MachineConfig {
                 diameter: 6.0,
                 shape: "endmill".to_string(),
                 name: "仕上EM Ø6".to_string(),
+                center_offset: 0.0,
             },
         );
         tools.insert(
@@ -390,6 +398,7 @@ impl Default for MachineConfig {
                 diameter: 8.0,
                 shape: "drill".to_string(),
                 name: "ドリル Ø8".to_string(),
+                center_offset: 0.0,
             },
         );
         tools.insert(
@@ -398,6 +407,7 @@ impl Default for MachineConfig {
                 diameter: 12.0,
                 shape: "endmill".to_string(),
                 name: "荒EM Ø12".to_string(),
+                center_offset: 0.0,
             },
         );
         tools.insert(
@@ -406,6 +416,7 @@ impl Default for MachineConfig {
                 diameter: 4.0,
                 shape: "endmill".to_string(),
                 name: "小径EM Ø4".to_string(),
+                center_offset: 0.0,
             },
         );
 

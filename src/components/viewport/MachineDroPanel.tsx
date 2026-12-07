@@ -18,7 +18,7 @@ interface MachineDroPanelProps {
 /** 左下（トレースバー直上）：実機CNC風 60fps ライブ座標 DRO パネル */
 export const MachineDroPanel: React.FC<MachineDroPanelProps> = ({ visible, droRefs }) => (
   <div
-    className={`pointer-events-auto absolute bottom-[84px] left-3 z-20 w-48 bg-[#14161b]/88 border border-[#2f3440] rounded-md px-2.5 py-2 shadow-xl backdrop-blur-md font-mono transition-opacity ${
+    className={`pointer-events-auto absolute bottom-[104px] left-4 z-20 w-48 bg-[#14161b]/88 border border-[#2f3440] rounded-md px-2.5 py-2 shadow-xl backdrop-blur-md font-mono transition-opacity ${
       visible ? "opacity-100" : "opacity-0 pointer-events-none"
     }`}
   >

@@ -331,7 +331,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                 </div>
               )}
               <div className="text-[9.5px] font-sans text-[#6e7789] border-t border-[#262a34] pt-1">
-                クリックで連続追加 · Backspaceで1点戻す · Escで解除(再Escで終了)
+                クリックで連続追加 · Alt/Cで円弧→直接中心 · Backspace戻す · Esc解除
               </div>
             </>
           ) : (
@@ -341,7 +341,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                 {measurePoints[0].pos.y.toFixed(3)} Z{measurePoints[0].pos.z.toFixed(3)}
               </div>
               <div className="font-sans text-[9.5px] text-[#7c8594]">
-                次の点をクリックして連続計測（余白クリックで解除）
+                次の点をクリック（円弧ホバーで中心⊕記憶 / Alt・Cで円弧→直接中心）
               </div>
             </div>
           )}

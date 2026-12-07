@@ -42,6 +42,7 @@ import {
   type HoverInfo,
   type MeasurementStats,
   type NavMode,
+  type ViewportContextMenuState,
   ViewportOverlays,
   type ZoomBox,
 } from "./viewport/ViewportOverlays";
@@ -78,6 +79,10 @@ import { TraceBar } from "./viewport/TraceBar";
 import type { ToastItem } from "./ToastContainer";
 
 interface ToolpathViewportProps {
+  /** タブごとの計測オーバーレイ分離用ID */
+  documentId?: string;
+  /** 同一タブで別ファイルを開き直した際の計測クリア用シーケンス */
+  documentKey?: number;
   programSegments: PathSegment[];
   compensatedSegments: PathSegment[];
   diagnostics: Diagnostic[];
@@ -95,8 +100,10 @@ interface ToolpathViewportProps {
   playbackSpeed: number;
   onChangePlaybackSpeed: (speed: number) => void;
   skipToolChangeTime: boolean;
-  onToggleSkipToolChangeTime: () => void;
   breakpoints: number[];
+  onToggleBreakpoint?: (lineNumber: number) => void;
+  onJumpToLine?: (lineNumber: number) => void;
+  onNotify?: (message: string) => void;
   autoBreak: AutoBreakConfig;
   breakReason: string | null;
   onBreakHit: (idx: number, reason: string) => void;
@@ -153,6 +160,8 @@ function loadSavedMeasureLabelMode(): MeasureLabelMode {
 }
 
 export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
+  documentId = "default",
+  documentKey = 0,
   programSegments,
   compensatedSegments,
   diagnostics,
@@ -169,8 +178,10 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   playbackSpeed,
   onChangePlaybackSpeed,
   skipToolChangeTime,
-  onToggleSkipToolChangeTime,
   breakpoints,
+  onToggleBreakpoint,
+  onJumpToLine,
+  onNotify,
   autoBreak,
   breakReason,
   onBreakHit,
@@ -255,6 +266,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   const [navMode, setNavMode] = useState<NavMode>(() => appPreferences.defaultNavMode);
   const [zoomBox, setZoomBox] = useState<ZoomBox | null>(null);
   const [measureMode, setMeasureMode] = useState<boolean>(false);
+  const measureModeRef = useRef<boolean>(false);
+  measureModeRef.current = measureMode;
   const [measurePoints, setMeasurePoints] = useState<SnapPoint[]>([]);
   const measurePointsRef = useRef<SnapPoint[]>(measurePoints);
   measurePointsRef.current = measurePoints;
@@ -262,6 +275,121 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     loadSavedMeasureLabelMode(),
   );
   const [snapHover, setSnapHover] = useState<ActiveSnapHover | null>(null);
+  // ビューポート右クリック・コンテキストメニュー状態
+  const [viewportCtxMenu, setViewportCtxMenu] = useState<ViewportContextMenuState | null>(null);
+  const rightDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  // タブごとの計測オーバーレイ・モードを分離保持するマップ
+  const measureStateByDocRef = useRef<
+    Map<string, { mode: boolean; points: SnapPoint[]; centerOnly: boolean }>
+  >(new Map());
+  const prevDocIdRef = useRef<string>(documentId);
+  const prevDocKeyRef = useRef<number>(documentKey);
+  // 円弧中心スナップ強化：中心のみロック（Cキー/ボタン）＋ Alt一時強制 ＋ 円弧ホバー記憶（AutoCAD方式）
+  const [measureCenterOnly, setMeasureCenterOnly] = useState<boolean>(false);
+  const measureCenterOnlyRef = useRef<boolean>(false);
+  measureCenterOnlyRef.current = measureCenterOnly;
+  const [altCenterActive, setAltCenterActive] = useState<boolean>(false);
+  const altCenterActiveRef = useRef<boolean>(false);
+  altCenterActiveRef.current = altCenterActive;
+  const [wokenArcCenter, setWokenArcCenter] = useState<SnapPoint | null>(null);
+  const wokenArcCenterRef = useRef<SnapPoint | null>(null);
+  wokenArcCenterRef.current = wokenArcCenter;
+  const wokenArcTimerRef = useRef<number | null>(null);
+  const lastPointerClientRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearWokenArcCenter = () => {
+    if (wokenArcTimerRef.current !== null) {
+      window.clearTimeout(wokenArcTimerRef.current);
+      wokenArcTimerRef.current = null;
+    }
+    if (wokenArcCenterRef.current !== null) {
+      wokenArcCenterRef.current = null;
+      setWokenArcCenter(null);
+    }
+  };
+
+  const wakeArcCenter = (centerSnap: SnapPoint) => {
+    if (wokenArcTimerRef.current !== null) {
+      window.clearTimeout(wokenArcTimerRef.current);
+    }
+    const prev = wokenArcCenterRef.current;
+    const isSame =
+      prev !== null &&
+      Math.abs(prev.pos.x - centerSnap.pos.x) < 1e-3 &&
+      Math.abs(prev.pos.y - centerSnap.pos.y) < 1e-3 &&
+      Math.abs(prev.pos.z - centerSnap.pos.z) < 1e-3;
+    if (!isSame) {
+      wokenArcCenterRef.current = centerSnap;
+      setWokenArcCenter(centerSnap);
+    }
+    wokenArcTimerRef.current = window.setTimeout(() => {
+      wokenArcTimerRef.current = null;
+      wokenArcCenterRef.current = null;
+      setWokenArcCenter(null);
+    }, 6000);
+  };
+
+  const resetMeasureTransientState = () => {
+    setMeasurePoints([]);
+    setSnapHover(null);
+    setMeasureHoverSeg(null);
+    setMeasureCenterOnly(false);
+    setAltCenterActive(false);
+    clearWokenArcCenter();
+  };
+
+  useEffect(() => {
+    return () => {
+      if (wokenArcTimerRef.current !== null) {
+        window.clearTimeout(wokenArcTimerRef.current);
+      }
+    };
+  }, []);
+
+  // タブ切替時：計測モード・計測点オーバーレイをタブごとに完全分離して保存／復元
+  useEffect(() => {
+    const prevId = prevDocIdRef.current;
+    if (prevId === documentId) return;
+    measureStateByDocRef.current.set(prevId, {
+      mode: measureModeRef.current,
+      points: measurePointsRef.current,
+      centerOnly: measureCenterOnlyRef.current,
+    });
+    prevDocIdRef.current = documentId;
+
+    const restored = measureStateByDocRef.current.get(documentId);
+    setMeasureMode(restored?.mode ?? false);
+    setMeasurePoints(restored?.points ?? []);
+    setMeasureCenterOnly(restored?.centerOnly ?? false);
+    setAltCenterActive(false);
+    setSnapHover(null);
+    setMeasureHoverSeg(null);
+    setHoverInfo(null);
+    setViewportCtxMenu(null);
+    clearWokenArcCenter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId]);
+
+  // 同一タブ内で別ファイルを開き直したときは計測オーバーレイを自動クリア
+  useEffect(() => {
+    if (prevDocKeyRef.current === documentKey) return;
+    prevDocKeyRef.current = documentKey;
+    measureStateByDocRef.current.delete(documentId);
+    setMeasurePoints([]);
+    setSnapHover(null);
+    setMeasureHoverSeg(null);
+    setViewportCtxMenu(null);
+    clearWokenArcCenter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentKey, documentId]);
+
+  const availableTools = useMemo(() => {
+    const s = new Set<number>();
+    for (const seg of compensatedSegments) {
+      if (seg.toolNumber > 0) s.add(seg.toolNumber);
+    }
+    return Array.from(s).sort((a, b) => a - b);
+  }, [compensatedSegments]);
 
   const handleChangeMeasureLabelMode = (mode: MeasureLabelMode) => {
     setMeasureLabelMode(mode);
@@ -283,9 +411,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     prevMeasureSeqRef.current = toggleMeasureSeq;
     setMeasureMode((prev) => {
       if (prev) {
-        setMeasurePoints([]);
-        setSnapHover(null);
-        setMeasureHoverSeg(null);
+        resetMeasureTransientState();
       } else {
         setZoomBox(null);
       }
@@ -982,14 +1108,41 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         e.preventDefault();
         setMeasureMode((prev) => {
           if (prev) {
-            setMeasurePoints([]);
-            setSnapHover(null);
-            setMeasureHoverSeg(null);
+            resetMeasureTransientState();
           } else {
             setZoomBox(null);
           }
           return !prev;
         });
+        return;
+      }
+
+      if (measureMode && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        const next = !measureCenterOnlyRef.current;
+        measureCenterOnlyRef.current = next;
+        setMeasureCenterOnly(next);
+        // カーソルを動かさなくても即座にスナップ結果を更新
+        const lastPtr = lastPointerClientRef.current;
+        if (lastPtr) {
+          const res = pickMeasureTargetAt(lastPtr.x, lastPtr.y, next || altCenterActiveRef.current);
+          setMeasureHoverSeg(res.hoverSeg);
+          setSnapHover(res.snap);
+        }
+        return;
+      }
+
+      if (measureMode && e.key === "Alt") {
+        if (!altCenterActiveRef.current) {
+          altCenterActiveRef.current = true;
+          setAltCenterActive(true);
+          const lastPtr = lastPointerClientRef.current;
+          if (lastPtr) {
+            const res = pickMeasureTargetAt(lastPtr.x, lastPtr.y, true);
+            setMeasureHoverSeg(res.hoverSeg);
+            setSnapHover(res.snap);
+          }
+        }
         return;
       }
 
@@ -1009,8 +1162,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         }
         // 2回目（計測点未選択時）: 計測モードを終了
         setMeasureMode(false);
-        setSnapHover(null);
-        setMeasureHoverSeg(null);
+        resetMeasureTransientState();
         return;
       }
       if (navModeRef.current === "windowZoom") {
@@ -1021,8 +1173,34 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       // 3D画面で ESC を押したら状態を 0（加工終了後の全体表示）へ戻す
       callbacksRef.current.onSelectSegmentIndex(0, false);
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Alt" && altCenterActiveRef.current) {
+        altCenterActiveRef.current = false;
+        setAltCenterActive(false);
+        if (measureMode) {
+          const lastPtr = lastPointerClientRef.current;
+          if (lastPtr) {
+            const res = pickMeasureTargetAt(lastPtr.x, lastPtr.y, measureCenterOnlyRef.current);
+            setMeasureHoverSeg(res.hoverSeg);
+            setSnapHover(res.snap);
+          }
+        }
+      }
+    };
+    const onWindowBlur = () => {
+      if (altCenterActiveRef.current) {
+        altCenterActiveRef.current = false;
+        setAltCenterActive(false);
+      }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onWindowBlur);
+    };
   }, [measureMode]);
 
   useEffect(() => {
@@ -2195,6 +2373,60 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       addCadMarker(snapHover.snap.pos, snapHover.snap.kind, 16);
     }
 
+    // ホバー記憶中の円弧中心ターゲット（円弧の線からカーソルを離しても見失わないよう ⊕ と薄いガイドを維持）
+    if (measureMode && wokenArcCenter) {
+      const alreadySnappingSame =
+        snapHover?.snap.kind === "center" &&
+        Math.abs(snapHover.snap.pos.x - wokenArcCenter.pos.x) < 1e-3 &&
+        Math.abs(snapHover.snap.pos.y - wokenArcCenter.pos.y) < 1e-3 &&
+        Math.abs(snapHover.snap.pos.z - wokenArcCenter.pos.z) < 1e-3;
+      if (!alreadySnappingSame) {
+        addCadMarker(wokenArcCenter.pos, "center", 14.5);
+        const primary = wokenArcCenter.sourceSegments?.find((s) => s.points.length >= 2);
+        if (primary) {
+          const cVec = new THREE.Vector3(
+            wokenArcCenter.pos.x,
+            wokenArcCenter.pos.y,
+            wokenArcCenter.pos.z,
+          );
+          const rLen = Math.max(
+            1,
+            Math.hypot(
+              primary.start.x - wokenArcCenter.pos.x,
+              primary.start.y - wokenArcCenter.pos.y,
+              primary.start.z - wokenArcCenter.pos.z,
+            ),
+          );
+          const isClosedSingle =
+            Math.hypot(
+              primary.start.x - primary.end.x,
+              primary.start.y - primary.end.y,
+              primary.start.z - primary.end.z,
+            ) < 1e-3;
+          const secondRef = isClosedSingle ? samplePolylineAt(primary.points, 0.5).pos : primary.end;
+          const guideLines = new THREE.LineSegments(
+            new THREE.BufferGeometry().setFromPoints([
+              cVec,
+              new THREE.Vector3(primary.start.x, primary.start.y, primary.start.z),
+              cVec,
+              new THREE.Vector3(secondRef.x, secondRef.y, secondRef.z),
+            ]),
+            new THREE.LineDashedMaterial({
+              color: MEASURE_COLORS.snap.center.num,
+              dashSize: Math.max(0.8, rLen * 0.08),
+              gapSize: Math.max(0.6, rLen * 0.06),
+              transparent: true,
+              opacity: 0.45,
+              depthTest: false,
+            }),
+          );
+          guideLines.computeLineDistances();
+          guideLines.renderOrder = 17;
+          mg.add(guideLines);
+        }
+      }
+    }
+
     // 確定済みの計測点が「円弧中心」の場合、どの円弧の中心を取ったか分かるよう対象円弧をオレンジでハイライト維持
     for (const mp of measurePoints) {
       if (mp.kind === "center" && mp.sourceSegments && mp.sourceSegments.length > 0) {
@@ -2254,7 +2486,14 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       line.renderOrder = 19;
       mg.add(line);
     }
-  }, [measurePoints, snapHover, measureMode, measureLabelMode, displayOptions.showToolWidthFill]);
+  }, [
+    measurePoints,
+    snapHover,
+    wokenArcCenter,
+    measureMode,
+    measureLabelMode,
+    displayOptions.showToolWidthFill,
+  ]);
 
   // ピッキングヘルパー（現在マウス下のペインID・カメラ・矩形を解決）
   const resolveActiveViewport = (clientX: number, clientY: number) => {
@@ -2368,21 +2607,104 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       : null;
   };
 
-  /** 二点間計測ピッカー：ハイライト中軌道の特徴点 → 全体特徴点 → 軌道上最近点の優先順でスナップ */
+  /** 円弧セグメントから、同一中心の分割円弧すべてを束ねた中心スナップ点を引き当てる */
+  const resolveArcCenterSnapPoint = (seg: PathSegment): SnapPoint | null => {
+    if (!seg.arcCenter) return null;
+    const c = seg.arcCenter;
+    const matchedCenter = snapPointsRef.current.find(
+      (sp) =>
+        sp.kind === "center" &&
+        Math.abs(sp.pos.x - c.x) < 1e-3 &&
+        Math.abs(sp.pos.y - c.y) < 1e-3 &&
+        Math.abs(sp.pos.z - c.z) < 1e-3,
+    );
+    if (matchedCenter?.sourceSegments?.length) {
+      return matchedCenter;
+    }
+    return { pos: c, kind: "center", sourceSegments: [seg] };
+  };
+
+  /** 二点間計測ピッカー：中心強制モード・記憶中円弧中心・ハイライト軌道特徴点・全体特徴点・軌道上最近点 */
   const pickMeasureTargetAt = (
     clientX: number,
     clientY: number,
+    forceCenterOverride?: boolean,
   ): { hoverSeg: PathSegment | null; snap: ActiveSnapHover | null } => {
     const vp = resolveActiveViewport(clientX, clientY);
     if (!vp) return { hoverSeg: null, snap: null };
 
-    const segHit = pickSegmentWithNearestAt(clientX, clientY, 13.0);
+    const centerOnly =
+      forceCenterOverride ?? (measureCenterOnlyRef.current || altCenterActiveRef.current);
     const v = new THREE.Vector3();
 
-    // 1) ホバー中軌道自身の特徴点（端点・円弧実中点・円弧中心＋工具径輪郭の端点/中点）を最優先スナップ
+    const projectDist = (pos: Point3): number => {
+      v.set(pos.x, pos.y, pos.z).project(vp.cam);
+      if (v.z > 1) return Infinity;
+      const sx = vp.vx + (v.x * 0.5 + 0.5) * vp.vw;
+      const sy = vp.vy + (-v.y * 0.5 + 0.5) * vp.vh;
+      return Math.hypot(vp.mx - sx, vp.my - sy);
+    };
+
+    const segHit = pickSegmentWithNearestAt(clientX, clientY, centerOnly ? 16.0 : 13.0);
+
+    // 円弧の線上にカーソルが乗ったら、その円弧の中心をホバー記憶（AutoCAD方式）
+    if (segHit?.segment.arcCenter) {
+      const arcCenterSnap = resolveArcCenterSnapPoint(segHit.segment);
+      if (arcCenterSnap) {
+        wakeArcCenter(arcCenterSnap);
+      }
+    }
+
+    // === 中心スナップ強制モード（ツールバー「中心のみ」ON / Cキー / Alt押下中） ===
+    if (centerOnly) {
+      // 1) 円弧の線上にカーソルがあるだけで即座にその円弧の中心をスナップ
+      if (segHit?.segment.arcCenter) {
+        const arcCenterSnap = resolveArcCenterSnapPoint(segHit.segment);
+        if (arcCenterSnap) {
+          return {
+            hoverSeg: segHit.segment,
+            snap: { snap: arcCenterSnap, x: vp.mx, y: vp.my },
+          };
+        }
+      }
+
+      // 2) 記憶中の円弧中心が近くにあれば広い範囲（36px）で優先吸着
+      const woken = wokenArcCenterRef.current;
+      if (woken && projectDist(woken.pos) < 36.0) {
+        return {
+          hoverSeg: woken.sourceSegments?.[0] ?? segHit?.segment ?? null,
+          snap: { snap: woken, x: vp.mx, y: vp.my },
+        };
+      }
+
+      // 3) 全円弧中心から 32px 以内の最寄り中心をスナップ
+      let centerBest: SnapPoint | null = null;
+      let centerDist = 32.0;
+      for (const sp of snapPointsRef.current) {
+        if (sp.kind !== "center") continue;
+        const d = projectDist(sp.pos);
+        if (d < centerDist) {
+          centerDist = d;
+          centerBest = sp;
+        }
+      }
+      if (centerBest) {
+        wakeArcCenter(centerBest);
+        return {
+          hoverSeg: centerBest.sourceSegments?.[0] ?? segHit?.segment ?? null,
+          snap: { snap: centerBest, x: vp.mx, y: vp.my },
+        };
+      }
+
+      return { hoverSeg: segHit?.segment ?? null, snap: null };
+    }
+
+    // === 通常計測モード ===
+    // 1) ホバー中軌道自身の特徴点（端点・円弧実中点・円弧中心＋工具径輪郭の端点/中点）
+    let localBest: SnapPoint | null = null;
+    let localBestRawDist = Infinity;
     if (segHit) {
-      let localBest: SnapPoint | null = null;
-      let localDist = 16.0;
+      let localBestScore = Infinity;
       const candidates: SnapPoint[] = [...getSegmentSnapPoints(segHit.segment)];
       if (showToolWidthRef.current && snapToolOutlineRef.current) {
         for (const poly of getSegmentOutlinePolylines(segHit.segment)) {
@@ -2394,59 +2716,73 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         }
       }
       for (const sp of candidates) {
-        v.set(sp.pos.x, sp.pos.y, sp.pos.z).project(vp.cam);
-        if (v.z > 1) continue;
-        const sx = vp.vx + (v.x * 0.5 + 0.5) * vp.vw;
-        const sy = vp.vy + (-v.y * 0.5 + 0.5) * vp.vh;
-        const d = Math.hypot(vp.mx - sx, vp.my - sy);
-        if (d < localDist) {
-          localDist = d;
+        const d = projectDist(sp.pos);
+        const radius = sp.kind === "center" ? 22.0 : 16.0;
+        if (d >= radius) continue;
+        // 円弧中心は少し優先スコアを与えて小さい穴でも端点に負けにくくする
+        const score = sp.kind === "center" ? d - 4.0 : d;
+        if (score < localBestScore) {
+          localBestScore = score;
+          localBestRawDist = d;
           localBest = sp;
         }
       }
-      if (localBest) {
-        // 円弧中心スナップ時は、同一中心を共有する分割円弧すべてを束ねた sourceSegments を引き当てる
-        if (localBest.kind === "center") {
-          const matchedCenter = snapPointsRef.current.find(
-            (sp) =>
-              sp.kind === "center" &&
-              Math.abs(sp.pos.x - localBest!.pos.x) < 1e-3 &&
-              Math.abs(sp.pos.y - localBest!.pos.y) < 1e-3 &&
-              Math.abs(sp.pos.z - localBest!.pos.z) < 1e-3,
-          );
-          if (matchedCenter?.sourceSegments?.length) {
-            localBest = matchedCenter;
-          }
-        }
+    }
+
+    // 2) ホバー記憶中の円弧中心（AutoCAD方式）：
+    //    端点・中点の超至近距離（9px以内）を狙っていない限り、記憶中心を広い範囲（28px）で最優先吸着
+    const woken = wokenArcCenterRef.current;
+    if (woken) {
+      const wokenDist = projectDist(woken.pos);
+      const localPinpointNonCenter =
+        localBest !== null && localBest.kind !== "center" && localBestRawDist < 9.0;
+      if (wokenDist < 28.0 && !localPinpointNonCenter) {
+        wakeArcCenter(woken);
         return {
-          hoverSeg: segHit.segment,
-          snap: { snap: localBest, x: vp.mx, y: vp.my },
+          hoverSeg: woken.sourceSegments?.[0] ?? segHit?.segment ?? null,
+          snap: { snap: woken, x: vp.mx, y: vp.my },
         };
       }
     }
 
-    // 2) 全セグメントの特徴点（円弧中心など軌道線から離れた特徴点も含む）
+    if (localBest && segHit) {
+      if (localBest.kind === "center") {
+        const bundled = resolveArcCenterSnapPoint(segHit.segment);
+        if (bundled) {
+          localBest = bundled;
+          wakeArcCenter(bundled);
+        }
+      }
+      return {
+        hoverSeg: segHit.segment,
+        snap: { snap: localBest, x: vp.mx, y: vp.my },
+      };
+    }
+
+    // 3) 全セグメントの特徴点（円弧中心は 20px、それ以外は 15px で吸着）
     let globalBest: SnapPoint | null = null;
-    let globalDist = 15.0;
+    let globalBestScore = Infinity;
     for (const sp of snapPointsRef.current) {
-      v.set(sp.pos.x, sp.pos.y, sp.pos.z).project(vp.cam);
-      if (v.z > 1) continue;
-      const sx = vp.vx + (v.x * 0.5 + 0.5) * vp.vw;
-      const sy = vp.vy + (-v.y * 0.5 + 0.5) * vp.vh;
-      const d = Math.hypot(vp.mx - sx, vp.my - sy);
-      if (d < globalDist) {
-        globalDist = d;
+      const d = projectDist(sp.pos);
+      const radius = sp.kind === "center" ? 20.0 : 15.0;
+      if (d >= radius) continue;
+      const score = sp.kind === "center" ? d - 3.0 : d;
+      if (score < globalBestScore) {
+        globalBestScore = score;
         globalBest = sp;
       }
     }
     if (globalBest) {
+      if (globalBest.kind === "center") {
+        wakeArcCenter(globalBest);
+      }
       return {
         hoverSeg: globalBest.sourceSegments?.[0] ?? segHit?.segment ?? null,
         snap: { snap: globalBest, x: vp.mx, y: vp.my },
       };
     }
 
-    // 3) 軌道上にポインタがあれば軌道上の最近点を取得
+    // 4) 軌道上にポインタがあれば軌道上の最近点を取得
     if (segHit) {
       return {
         hoverSeg: segHit.segment,
@@ -2458,6 +2794,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    lastPointerClientRef.current = { x: e.clientX, y: e.clientY };
     const container = containerRef.current;
     if (zoomBox && container) {
       const rect = container.getBoundingClientRect();
@@ -2474,7 +2811,15 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     }
     if (measureMode) {
       if (hoverInfo) setHoverInfo(null);
-      const res = pickMeasureTargetAt(e.clientX, e.clientY);
+      if (e.altKey !== altCenterActiveRef.current) {
+        altCenterActiveRef.current = e.altKey;
+        setAltCenterActive(e.altKey);
+      }
+      const res = pickMeasureTargetAt(
+        e.clientX,
+        e.clientY,
+        measureCenterOnlyRef.current || e.altKey,
+      );
       setMeasureHoverSeg(res.hoverSeg);
       setSnapHover(res.snap);
       return;
@@ -2493,6 +2838,13 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (viewportCtxMenu) {
+      setViewportCtxMenu(null);
+    }
+    if (e.button === 2) {
+      rightDownPosRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
     pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
     const container = containerRef.current;
     if (navMode === "windowZoom" && e.button === 0 && !measureMode && container) {
@@ -2505,6 +2857,42 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   };
 
   const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    // 右クリック（ドラッグ移動 < 5px）のときだけビューポート便利メニューを表示（右ドラッグ回転と完全共存）
+    if (e.button === 2) {
+      const rStart = rightDownPosRef.current;
+      rightDownPosRef.current = null;
+      if (rStart && Math.hypot(e.clientX - rStart.x, e.clientY - rStart.y) < 5) {
+        const vp = resolveActiveViewport(e.clientX, e.clientY);
+        if (vp) {
+          const picked = measureMode
+            ? pickMeasureTargetAt(e.clientX, e.clientY)
+            : (() => {
+                const hit = pickSegmentWithNearestAt(e.clientX, e.clientY, 13.0);
+                return {
+                  hoverSeg: hit?.segment ?? null,
+                  snap: hit
+                    ? {
+                        snap: { pos: hit.nearestPos, kind: "onpath" as const },
+                        x: vp.mx,
+                        y: vp.my,
+                      }
+                    : null,
+                };
+              })();
+          const hitSeg = picked.hoverSeg;
+          const arcCenterSnap = hitSeg?.arcCenter ? resolveArcCenterSnapPoint(hitSeg) : null;
+          setViewportCtxMenu({
+            x: vp.mx,
+            y: vp.my,
+            paneId: vp.paneId,
+            segment: hitSeg,
+            pointSnap: picked.snap?.snap ?? null,
+            arcCenterSnap,
+          });
+        }
+      }
+      return;
+    }
     if (zoomBox) {
       const finished = zoomBox;
       setZoomBox(null);
@@ -2518,7 +2906,11 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       return;
     }
     if (measureMode) {
-      const res = pickMeasureTargetAt(e.clientX, e.clientY);
+      const res = pickMeasureTargetAt(
+        e.clientX,
+        e.clientY,
+        measureCenterOnlyRef.current || e.altKey,
+      );
       if (res.snap) {
         const pickedSnap = res.snap.snap;
         setMeasurePoints((prev) => {
@@ -2537,8 +2929,9 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           return [...prev, pickedSnap];
         });
       } else {
-        // 軌道・スナップ点以外の余白をクリックしたら計測チェーンをクリア
+        // 軌道・スナップ点以外の余白をクリックしたら計測チェーンと記憶中心をクリア
         setMeasurePoints([]);
+        clearWokenArcCenter();
       }
       return;
     }
@@ -2692,22 +3085,27 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         navMode={navMode}
         onSelectNavMode={(mode) => {
           setMeasureMode(false);
-          setMeasurePoints([]);
-          setMeasureHoverSeg(null);
-          setSnapHover(null);
+          resetMeasureTransientState();
           setNavMode(mode);
         }}
         measureMode={measureMode}
         onToggleMeasureMode={() =>
           setMeasureMode((v) => {
             if (v) {
-              setMeasurePoints([]);
-              setMeasureHoverSeg(null);
-              setSnapHover(null);
+              resetMeasureTransientState();
             }
             return !v;
           })
         }
+        measureCenterOnly={measureCenterOnly}
+        altCenterActive={altCenterActive}
+        onToggleMeasureCenterOnly={() => {
+          setMeasureCenterOnly((v) => {
+            const next = !v;
+            measureCenterOnlyRef.current = next;
+            return next;
+          });
+        }}
         measurePoints={measurePoints}
         measureLabelMode={measureLabelMode}
         onChangeMeasureLabelMode={handleChangeMeasureLabelMode}
@@ -2724,6 +3122,30 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         onToggleMaximizeViewport={onToggleMaximizeViewport}
         onApplyCameraPreset={applyCameraPreset}
         onResetViews={resetAllViewsToDefault}
+        contextMenu={viewportCtxMenu}
+        onCloseContextMenu={() => setViewportCtxMenu(null)}
+        breakpoints={breakpoints}
+        availableTools={availableTools}
+        onJumpToLine={(lineNumber) => {
+          onJumpToLine?.(lineNumber);
+        }}
+        onToggleBreakpoint={(lineNumber) => {
+          onToggleBreakpoint?.(lineNumber);
+        }}
+        onStartMeasureFromSnap={(snap) => {
+          setMeasureMode(true);
+          setMeasurePoints([snap]);
+          if (snap.kind === "center") {
+            wakeArcCenter(snap);
+          }
+        }}
+        onCopyCoordinates={(pos) => {
+          const text = `X${pos.x.toFixed(3)} Y${pos.y.toFixed(3)} Z${pos.z.toFixed(3)}`;
+          void navigator.clipboard?.writeText(text).then(
+            () => onNotify?.(`座標をコピー: ${text}`),
+            () => onNotify?.(`座標コピーに失敗しました`),
+          );
+        }}
         toasts={toasts}
         onDismissToast={onDismissToast}
       />
@@ -2741,7 +3163,6 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         }
         isPlaying={isPlaying}
         playbackSpeed={playbackSpeed}
-        skipToolChangeTime={skipToolChangeTime}
         breakReason={breakReason}
         barRef={traceBarRef}
         liveTimeTextRef={liveTimeTextRef}
@@ -2751,7 +3172,6 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
         onSelectSegmentIndex={onSelectSegmentIndex}
         onTogglePlay={onTogglePlay}
         onChangePlaybackSpeed={onChangePlaybackSpeed}
-        onToggleSkipToolChangeTime={onToggleSkipToolChangeTime}
       />
     </div>
   );

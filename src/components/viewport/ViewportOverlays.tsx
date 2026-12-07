@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from "react";
 import {
+  Box,
   Check,
   ChevronDown,
+  CircleDot,
+  Code2,
   Columns3,
+  Copy,
   Crosshair,
   Eye,
+  EyeOff,
   Focus,
   Grid2x2,
   Hand,
@@ -17,8 +22,10 @@ import {
   Ruler,
   ScanSearch,
   Scissors,
+  Undo2,
+  X,
 } from "lucide-react";
-import type { CameraPreset, DisplayOptions } from "../../types/nc";
+import type { CameraPreset, DisplayOptions, PathSegment, Point3 } from "../../types/nc";
 import type { MeasureLabelMode, SnapPoint } from "../../utils/toolpathGeometry";
 import {
   PANE_ANGLE_OPTIONS,
@@ -47,6 +54,15 @@ export interface ZoomBox {
   y1: number;
 }
 
+export interface ViewportContextMenuState {
+  x: number;
+  y: number;
+  paneId: ViewPaneId;
+  segment: PathSegment | null;
+  pointSnap: SnapPoint | null;
+  arcCenterSnap: SnapPoint | null;
+}
+
 interface ViewportOverlaysProps {
   containerWidth: number;
   containerHeight: number;
@@ -58,6 +74,9 @@ interface ViewportOverlaysProps {
   onSelectNavMode: (mode: NavMode) => void;
   measureMode: boolean;
   onToggleMeasureMode: () => void;
+  measureCenterOnly: boolean;
+  altCenterActive: boolean;
+  onToggleMeasureCenterOnly: () => void;
   measurePoints: SnapPoint[];
   measureLabelMode: MeasureLabelMode;
   onChangeMeasureLabelMode: (mode: MeasureLabelMode) => void;
@@ -72,6 +91,14 @@ interface ViewportOverlaysProps {
   onToggleMaximizeViewport: () => void;
   onApplyCameraPreset: (preset: CameraPreset | "fit") => void;
   onResetViews: () => void;
+  contextMenu?: ViewportContextMenuState | null;
+  onCloseContextMenu?: () => void;
+  breakpoints?: number[];
+  availableTools?: number[];
+  onJumpToLine?: (lineNumber: number) => void;
+  onToggleBreakpoint?: (lineNumber: number) => void;
+  onStartMeasureFromSnap?: (snap: SnapPoint) => void;
+  onCopyCoordinates?: (pos: Point3) => void;
   /** 3Dビューポート右下のヘルプボタン左側に静かに表示するAutoCADコマンド風通知 */
   toasts?: ToastItem[];
   onDismissToast?: (id: number) => void;
@@ -99,6 +126,9 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   onSelectNavMode,
   measureMode,
   onToggleMeasureMode,
+  measureCenterOnly,
+  altCenterActive,
+  onToggleMeasureCenterOnly,
   measurePoints,
   measureLabelMode,
   onChangeMeasureLabelMode,
@@ -113,11 +143,32 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   onToggleMaximizeViewport,
   onApplyCameraPreset,
   onResetViews,
+  contextMenu = null,
+  onCloseContextMenu,
+  breakpoints = [],
+  availableTools = [],
+  onJumpToLine,
+  onToggleBreakpoint,
+  onStartMeasureFromSnap,
+  onCopyCoordinates,
   toasts = [],
   onDismissToast,
 }) => {
   const [showDro, setShowDro] = useState<boolean>(() => loadSavedShowDro());
   const [helpOpen, setHelpOpen] = useState(false);
+
+  // 右クリックメニュー表示中に Esc で閉じる
+  useEffect(() => {
+    if (!contextMenu || !onCloseContextMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onCloseContextMenu();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [contextMenu, onCloseContextMenu]);
   const [openAngleMenuPane, setOpenAngleMenuPane] = useState<ViewPaneId | null>(null);
 
   useEffect(() => {
@@ -365,11 +416,26 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
                 ? "bg-[#ea580c] text-white font-medium shadow-sm"
                 : "text-[#cccccc] hover:bg-[#2f333c]"
             }`}
-            title="連続チェーン計測 (M で切替 / クリックで連続追加 / Backspaceで1点戻す / Escで選択解除→再Escで終了)"
+            title="連続チェーン計測 (M で切替 / 円弧にホバーで中心⊕記憶 / AltまたはCで円弧から直接中心 / Escで選択解除→再Escで終了)"
           >
             <Ruler className="w-3.5 h-3.5 shrink-0" />
             {!isCompactToolbar && <span>計測</span>}
           </button>
+
+          {measureMode && (
+            <button
+              onClick={onToggleMeasureCenterOnly}
+              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                measureCenterOnly || altCenterActive
+                  ? "bg-[#eab308]/25 text-[#fde047] ring-1 ring-[#facc15]/60 font-medium"
+                  : "text-[#8e95a2] hover:text-[#e2e8f0] hover:bg-[#2f333c]"
+              }`}
+              title="円弧中心スナップ優先モード (C で切替 / Alt 押下中も一時有効)：ONの間は円弧の線をクリックするだけで直接その円弧の中心を取れます"
+            >
+              <Crosshair className="w-3 h-3 shrink-0" />
+              <span>{altCenterActive && !measureCenterOnly ? "中心 (Alt)" : "中心のみ"}</span>
+            </button>
+          )}
 
           {measureMode && displayOptions.showToolWidthFill && (
             <button
@@ -491,6 +557,280 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
 
       <MachineDroPanel visible={showDro} droRefs={droRefs} />
 
+      {/* ビューポート右クリック・クイックメニュー（右ドラッグ回転と完全共存） */}
+      {contextMenu && onCloseContextMenu && (() => {
+        const menuW = 248;
+        const menuEstH = contextMenu.segment ? 390 : 280;
+        const left = Math.max(10, Math.min(contextMenu.x, containerWidth - menuW - 10));
+        const top = Math.max(10, Math.min(contextMenu.y, containerHeight - menuEstH - 10));
+        const seg = contextMenu.segment;
+        const hasBp = seg ? breakpoints.includes(seg.lineNumber) : false;
+        const tNum = seg && seg.toolNumber > 0 ? seg.toolNumber : null;
+        const tLabel = tNum !== null ? `T${String(tNum).padStart(2, "0")}` : null;
+        const isOnlyThisTool =
+          tNum !== null &&
+          availableTools.length > 1 &&
+          displayOptions.hiddenTools.length === availableTools.length - 1 &&
+          !displayOptions.hiddenTools.includes(tNum);
+
+        return (
+          <div
+            className="pointer-events-auto absolute z-40 w-[248px] bg-[#1b1e26]/98 border border-[#363d4e] rounded-xl shadow-[0_18px_48px_rgba(0,0,0,0.65)] py-1.5 text-[11.5px] text-[#e2e8f0] backdrop-blur-xl select-none"
+            style={{ left, top }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onMouseUp={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            {/* 視点クイックバー */}
+            <div className="px-2 pb-1.5 mb-1 border-b border-[#2b3140]">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wider text-[#7c8594] px-1 mb-1">
+                視点クイック切替
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {(
+                  [
+                    ["top", "上面"],
+                    ["front", "正面"],
+                    ["right", "側面"],
+                    ["iso", "3D"],
+                    ["fit", "全体"],
+                  ] as const
+                ).map(([angle, label]) => (
+                  <button
+                    key={angle}
+                    type="button"
+                    onClick={() => {
+                      onSelectPaneAngle(contextMenu.paneId, angle);
+                      onCloseContextMenu();
+                    }}
+                    className="py-1 rounded-md bg-[#232836] hover:bg-[#094771] text-[10.5px] text-[#cbd5e1] hover:text-white font-medium transition-colors"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 軌道上クリック時のコンテキスト操作 */}
+            {seg && (
+              <div className="pb-1 mb-1 border-b border-[#2b3140]">
+                <div className="px-3 py-0.5 text-[10px] font-mono text-[#7dd3fc] truncate">
+                  行 N{seg.lineNumber}
+                  {tLabel ? ` · ${tLabel}` : ""}
+                  {seg.modalState.toolName ? ` (${seg.modalState.toolName})` : ""}
+                </div>
+                {onJumpToLine && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onJumpToLine(seg.lineNumber);
+                      onCloseContextMenu();
+                    }}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+                  >
+                    <Code2 className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                    <span>行 {seg.lineNumber} をエディタで表示</span>
+                  </button>
+                )}
+                {onToggleBreakpoint && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleBreakpoint(seg.lineNumber);
+                      onCloseContextMenu();
+                    }}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+                  >
+                    <CircleDot className="w-3.5 h-3.5 text-[#f87171] shrink-0" />
+                    <span>
+                      ブレイクポイントを{hasBp ? "解除" : "設定"} (N{seg.lineNumber})
+                    </span>
+                  </button>
+                )}
+                {contextMenu.pointSnap && onStartMeasureFromSnap && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onStartMeasureFromSnap(contextMenu.pointSnap!);
+                      onCloseContextMenu();
+                    }}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+                  >
+                    <Ruler className="w-3.5 h-3.5 text-[#fb923c] shrink-0" />
+                    <span>ここから計測を開始</span>
+                  </button>
+                )}
+                {contextMenu.arcCenterSnap && onStartMeasureFromSnap && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onStartMeasureFromSnap(contextMenu.arcCenterSnap!);
+                      onCloseContextMenu();
+                    }}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+                  >
+                    <Crosshair className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
+                    <span>この円弧の中心 (⊕) から計測開始</span>
+                  </button>
+                )}
+                {tNum !== null && tLabel && availableTools.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isOnlyThisTool) {
+                          onUpdateDisplayOptions({ hiddenTools: [] });
+                        } else {
+                          onUpdateDisplayOptions({
+                            hiddenTools: availableTools.filter((n) => n !== tNum),
+                          });
+                        }
+                        onCloseContextMenu();
+                      }}
+                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
+                      <span>{isOnlyThisTool ? "すべての工具を表示" : `${tLabel} のみ単独表示`}</span>
+                    </button>
+                    {!isOnlyThisTool && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!displayOptions.hiddenTools.includes(tNum)) {
+                            onUpdateDisplayOptions({
+                              hiddenTools: [...displayOptions.hiddenTools, tNum],
+                            });
+                          }
+                          onCloseContextMenu();
+                        }}
+                        className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+                      >
+                        <EyeOff className="w-3.5 h-3.5 text-[#94a3b8] shrink-0" />
+                        <span>{tLabel} を非表示にする</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* 座標コピー・計測操作 */}
+            <div className="pb-1 mb-1 border-b border-[#2b3140]">
+              {contextMenu.pointSnap && onCopyCoordinates && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCopyCoordinates(contextMenu.pointSnap!.pos);
+                    onCloseContextMenu();
+                  }}
+                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <Copy className="w-3.5 h-3.5 text-[#94a3b8] shrink-0" />
+                    <span>座標をコピー</span>
+                  </span>
+                  <span className="font-mono text-[9.5px] text-[#7c8594]">
+                    X{contextMenu.pointSnap.pos.x.toFixed(1)} Y{contextMenu.pointSnap.pos.y.toFixed(1)}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleMeasureMode();
+                  onCloseContextMenu();
+                }}
+                className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-[#094771] hover:text-white transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Ruler className="w-3.5 h-3.5 text-[#fb923c] shrink-0" />
+                  <span>計測モードを{measureMode ? "終了" : "開始"}</span>
+                </span>
+                <span className="font-mono text-[10px] text-[#7c8594]">M</span>
+              </button>
+              {measureMode && measurePoints.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUndoMeasurePoint();
+                      onCloseContextMenu();
+                    }}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+                  >
+                    <Undo2 className="w-3.5 h-3.5 text-[#94a3b8] shrink-0" />
+                    <span>計測を1点戻す</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearMeasurePoints();
+                      onCloseContextMenu();
+                    }}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5 text-[#f87171] shrink-0" />
+                    <span>計測チェーンをクリア</span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* 表示クイック切替 */}
+            <div>
+              {(
+                [
+                  ["showToolWidthFill", "工具幅（外形）表示", displayOptions.showToolWidthFill],
+                  ["showProgramPath", "補正前パス表示", displayOptions.showProgramPath],
+                  ["showRapid", "早送り（G00）表示", displayOptions.showRapid],
+                ] as const
+              ).map(([key, label, active]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    onUpdateDisplayOptions({ [key]: !active });
+                    onCloseContextMenu();
+                  }}
+                  className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-[#094771] hover:text-white transition-colors"
+                >
+                  <span>{label}</span>
+                  {active && <Check className="w-3.5 h-3.5 text-[#38bdf8]" />}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateDisplayOptions({
+                    stock: { ...displayOptions.stock, enabled: !displayOptions.stock.enabled },
+                  });
+                  onCloseContextMenu();
+                }}
+                className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-[#094771] hover:text-white transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Box className="w-3.5 h-3.5 text-[#94a3b8]" />
+                  <span>透過ストック表示</span>
+                </span>
+                {displayOptions.stock.enabled && <Check className="w-3.5 h-3.5 text-[#38bdf8]" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onResetViews();
+                  onCloseContextMenu();
+                }}
+                className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[#094771] hover:text-white transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#94a3b8]" />
+                <span>全ビューを初期視点へリセット</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* 右下 ? ヘルプボタンの左側：AutoCAD コマンドライン風の控えめ通知 */}
       {onDismissToast && toasts.length > 0 && (
         <ToastContainer toasts={toasts} onDismiss={onDismissToast} placement="viewport" />
@@ -498,7 +838,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
 
       {/* 右下（トレースバー直上）：ミニマル ? 操作ヘルプボタン & ポップオーバー */}
       <div
-        className="pointer-events-auto absolute bottom-[84px] right-3 z-20"
+        className="pointer-events-auto absolute bottom-[104px] right-4 z-20"
         onMouseEnter={() => setHelpOpen(true)}
         onMouseLeave={() => setHelpOpen(false)}
       >
@@ -518,6 +858,8 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
               <span className="text-[#94a3b8]">全体フィット表示</span>
               <span className="font-mono text-[#cbd5e1]">M / Esc</span>
               <span className="text-[#94a3b8]">連続計測 ON/OFF / 終了</span>
+              <span className="font-mono text-[#cbd5e1]">C / Alt (計測中)</span>
+              <span className="text-[#94a3b8]">円弧クリックで直接中心</span>
               <span className="font-mono text-[#cbd5e1]">Space / ← →</span>
               <span className="text-[#94a3b8]">トレース再生 / 1ステップ</span>
               <span className="font-mono text-[#cbd5e1]">Cmd/Ctrl + B/E/J</span>

@@ -253,10 +253,10 @@ export const HelpModal: React.FC<HelpModalProps> = ({
           </div>
         )}
 
-        <div className="px-4 py-2.5 bg-[#1e1e1e] border-t border-[#323233] flex justify-end">
+        <div className="px-5 py-3 bg-[#1e1e1e] border-t border-[#323233] flex justify-end">
           <button
             onClick={onClose}
-            className="px-3.5 py-1 rounded bg-[#0078d4] hover:bg-[#1a8ad4] text-white font-medium transition-colors"
+            className="min-w-[100px] px-5 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0ea5e9] text-[12.5px] text-white font-semibold shadow-sm transition-colors"
           >
             閉じる
           </button>

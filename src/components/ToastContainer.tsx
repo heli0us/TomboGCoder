@@ -178,7 +178,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({
 
   const containerCls =
     placement === "viewport"
-      ? "pointer-events-none absolute bottom-[84px] right-[46px] z-20 flex flex-col-reverse items-end gap-1 max-w-[calc(100%-58px)]"
+      ? "pointer-events-none absolute bottom-[104px] right-[52px] z-20 flex flex-col-reverse items-end gap-1 max-w-[calc(100%-68px)]"
       : "pointer-events-none fixed bottom-8 right-4 z-[60] flex flex-col-reverse items-end gap-1";
 
   return (

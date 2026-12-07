@@ -157,12 +157,30 @@ impl SimState {
             .inline_tool_override
             .as_ref()
             .or_else(|| effective_tools.get(&self.tool_number));
+        let eff_spec = effective_tools.get(&self.tool_number);
         let tool_diameter = t_spec
             .map(|s| s.diameter)
             .filter(|&d| d > 0.0)
             .or_else(|| effective_diameters.get(&self.d_number).copied())
             .or_else(|| effective_diameters.get(&self.tool_number).copied())
             .unwrap_or(0.0);
+        let tool_center_offset = t_spec
+            .map(|s| s.center_offset)
+            .filter(|&v| v.abs() > 1e-9)
+            .or_else(|| eff_spec.map(|s| s.center_offset))
+            .unwrap_or(0.0);
+        let tool_shape = match t_spec.map(|s| s.shape.as_str()) {
+            Some("saw") => "saw".to_string(),
+            Some(other) => {
+                // マシン設定側で明示的に丸ノコ(saw)へ指定されていればコメント抽出時も維持
+                if eff_spec.is_some_and(|s| s.shape == "saw") {
+                    "saw".to_string()
+                } else {
+                    other.to_string()
+                }
+            }
+            None => "endmill".to_string(),
+        };
 
         ModalSnapshot {
             motion_code,
@@ -187,10 +205,9 @@ impl SimState {
             d_number: self.d_number,
             h_number: self.h_number,
             tool_diameter,
-            tool_shape: t_spec
-                .map(|s| s.shape.clone())
-                .unwrap_or_else(|| "endmill".to_string()),
+            tool_shape,
             tool_name: t_spec.map(|s| s.name.clone()).unwrap_or_default(),
+            tool_center_offset,
         }
     }
 }
@@ -198,7 +215,9 @@ impl SimState {
 /// コメント文字列から汎用キーワードで工具形状を推測する（ルール未指定時のフォールバック）
 fn guess_tool_shape(comment: &str) -> String {
     let u = comment.to_ascii_uppercase();
-    if u.contains("BALL") || u.contains("BEM") || u.contains("Rボール") || u.contains("ボール") {
+    if u.contains("SAW") || comment.contains("丸ノコ") || comment.contains("ノコ") {
+        "saw".to_string()
+    } else if u.contains("BALL") || u.contains("BEM") || u.contains("Rボール") || u.contains("ボール") {
         "ball".to_string()
     } else if u.contains("DRILL") || u.contains("DRN") || u.contains("ドリル") {
         "drill".to_string()
@@ -312,17 +331,23 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
     let mut extracted_tools: HashMap<u32, ToolSpec> = HashMap::new();
     for (&t_num, &dia) in &hints.tool_diameters {
         let comment = hints.tool_comments.get(&t_num).cloned().unwrap_or_default();
-        let shape = hints
-            .tool_shapes
-            .get(&t_num)
-            .cloned()
-            .unwrap_or_else(|| guess_tool_shape(&comment));
+        let manual_tool = config.tools.get(&t_num);
+        let shape = if manual_tool.is_some_and(|m| m.shape == "saw") {
+            "saw".to_string()
+        } else {
+            hints
+                .tool_shapes
+                .get(&t_num)
+                .cloned()
+                .unwrap_or_else(|| guess_tool_shape(&comment))
+        };
         extracted_tools.insert(
             t_num,
             ToolSpec {
                 diameter: dia,
                 shape,
                 name: comment,
+                center_offset: manual_tool.map(|m| m.center_offset).unwrap_or(0.0),
             },
         );
     }
@@ -338,17 +363,23 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
                 .get(&t_num)
                 .cloned()
                 .unwrap_or_default();
-            let shape = p_hints
-                .tool_shapes
-                .get(&t_num)
-                .cloned()
-                .unwrap_or_else(|| guess_tool_shape(&comment));
+            let manual_tool = config.tools.get(&t_num);
+            let shape = if manual_tool.is_some_and(|m| m.shape == "saw") {
+                "saw".to_string()
+            } else {
+                p_hints
+                    .tool_shapes
+                    .get(&t_num)
+                    .cloned()
+                    .unwrap_or_else(|| guess_tool_shape(&comment))
+            };
             prog_tools.insert(
                 t_num,
                 ToolSpec {
                     diameter: dia,
                     shape,
                     name: comment,
+                    center_offset: manual_tool.map(|m| m.center_offset).unwrap_or(0.0),
                 },
             );
         }
@@ -447,10 +478,12 @@ pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>
                     if let Some((dia, shape_opt)) =
                         extract_tool_spec_from_comment(c, &config.tool_comment_rules)
                     {
+                        let manual_tool = config.tools.get(&state.tool_number);
                         state.inline_tool_override = Some(ToolSpec {
                             diameter: dia,
                             shape: shape_opt.unwrap_or_else(|| guess_tool_shape(c)),
                             name: c.clone(),
+                            center_offset: manual_tool.map(|m| m.center_offset).unwrap_or(0.0),
                         });
                         break;
                     }
@@ -941,10 +974,12 @@ fn execute_block(
             if let Some((dia, shape_opt)) =
                 extract_tool_spec_from_comment(c, &config.tool_comment_rules)
             {
+                let manual_tool = config.tools.get(&state.tool_number);
                 matched_spec = Some(ToolSpec {
                     diameter: dia,
                     shape: shape_opt.unwrap_or_else(|| guess_tool_shape(c)),
                     name: c.clone(),
+                    center_offset: manual_tool.map(|m| m.center_offset).unwrap_or(0.0),
                 });
                 break;
             }
