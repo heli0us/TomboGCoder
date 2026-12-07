@@ -483,7 +483,7 @@ export function buildFilteredParseResult(
         minZ: Infinity,
         maxZ: -Infinity,
         segmentCount: 0,
-        commentHint: origToolComments.get(tNum) ?? (seg.modalState.toolName || null),
+        commentHint: seg.modalState.toolName || origToolComments.get(tNum) || null,
       };
       toolMap.set(tNum, tEntry);
     }
@@ -616,13 +616,18 @@ export function buildFilteredParseResult(
     detectedDNumbers: Array.from(detectedDSet).sort((a, b) => a - b),
     detectedPrograms: visiblePrograms,
     programMetas: (full.programMetas ?? []).filter((m) => !hiddenSet.has(m.programNumber)),
-    extractedTools:
-      Object.keys(filteredExtractedTools).length > 0
-        ? filteredExtractedTools
-        : full.extractedTools,
-    extractedToolDiameters:
-      Object.keys(filteredExtractedDiameters).length > 0
-        ? filteredExtractedDiameters
-        : full.extractedToolDiameters,
+    // フィルタ中は選択中O番号から抽出された工具・径補正のみを採用し、他O番号の混入を防ぐ
+    extractedTools: full.extractedToolsByProgram
+      ? filteredExtractedTools
+      : Object.fromEntries(
+          Object.entries(full.extractedTools).filter(([k]) => detectedToolsSet.has(Number(k))),
+        ),
+    extractedToolDiameters: full.extractedToolDiametersByProgram
+      ? filteredExtractedDiameters
+      : Object.fromEntries(
+          Object.entries(full.extractedToolDiameters).filter(
+            ([k]) => detectedDSet.has(Number(k)) || detectedToolsSet.has(Number(k)),
+          ),
+        ),
   };
 }

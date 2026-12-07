@@ -900,7 +900,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           3D ビューポート背景テーマ
                         </div>
                         <div className="text-[10.5px] text-[#8b95a7] mt-0.5">
-                          作業場の明るさや好みに合わせて背景コントラストを切り替えられます
+                          ダークモード時の3D背景コントラストを選択できます（UIライトモード時は自動で「ライト CAD」に連動します）
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">

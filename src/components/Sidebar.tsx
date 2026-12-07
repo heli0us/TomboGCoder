@@ -19,7 +19,10 @@ export type SidebarTab = "filter" | "machine" | "edit" | "debug";
 
 interface SidebarProps {
   activeTab: SidebarTab;
+  /** O番号フィルタ適用後のアクティブ解析結果（工具・H・D・マシン設定・ストックへそのまま連動） */
   parseResult: ParseResult | null;
+  /** O番号フィルタ前の全体解析結果（O番号一覧の切替UI維持用） */
+  fullParseResult?: ParseResult | null;
   displayOptions: DisplayOptions;
   onUpdateDisplayOptions: (patch: Partial<DisplayOptions>) => void;
   onFocusProgram?: (prog: string, firstLine: number) => void;
@@ -35,8 +38,6 @@ interface SidebarProps {
   onImportMachineProfiles: () => void;
   globalSimRuleCount?: number;
   onOpenGlobalSimSettings?: () => void;
-  /** シークバーやカーソル位置で現在アクティブな O番号（工具自動抽出の連動表示用） */
-  activeProgramNumber?: string | null;
   editToolsSubTabReq?: { tab: "replace" | "snippet"; seq: number } | null;
   replaceBatches: ReplaceBatch[];
   onUpdateReplaceBatches: (batches: ReplaceBatch[]) => void;
@@ -76,6 +77,7 @@ export const Sidebar: React.FC<SidebarProps> = (props) => {
         {props.activeTab === "filter" && (
           <FilterPanel
             parseResult={props.parseResult}
+            fullParseResult={props.fullParseResult}
             displayOptions={props.displayOptions}
             onUpdateDisplayOptions={props.onUpdateDisplayOptions}
             onFocusProgram={props.onFocusProgram}
@@ -96,8 +98,6 @@ export const Sidebar: React.FC<SidebarProps> = (props) => {
             onImportProfiles={props.onImportMachineProfiles}
             globalSimRuleCount={props.globalSimRuleCount}
             onOpenGlobalSimSettings={props.onOpenGlobalSimSettings}
-            hiddenPrograms={props.displayOptions.hiddenPrograms}
-            activeProgramNumber={props.activeProgramNumber}
           />
         )}
         {props.activeTab === "edit" && (

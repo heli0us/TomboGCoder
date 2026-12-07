@@ -85,6 +85,8 @@ interface ToolpathViewportProps {
   displayOptions: DisplayOptions;
   onUpdateDisplayOptions: (patch: Partial<DisplayOptions>) => void;
   appPreferences: AppPreferences;
+  /** アプリ全体の解決済みカラーテーマ（ライトモード時に3Dビューポート背景・グリッドも自動連動） */
+  resolvedUiTheme?: "dark" | "light";
   activeSegmentIndex: number;
   onSelectSegmentIndex: (idx: number, keepPlaying?: boolean) => void;
   isPlaying: boolean;
@@ -158,6 +160,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   displayOptions,
   onUpdateDisplayOptions,
   appPreferences,
+  resolvedUiTheme = "dark",
   activeSegmentIndex,
   onSelectSegmentIndex,
   isPlaying,
@@ -1595,8 +1598,11 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     const gridSize = Math.ceil((span * 1.8) / 50) * 50;
     const divisions = Math.max(10, Math.min(80, Math.round(gridSize / 10)));
 
+    const isLightBg = resolvedUiTheme === "light" || appPreferences.viewportBg === "light_cad";
     if (displayOptions.showGrid) {
-      const grid = new THREE.GridHelper(gridSize, divisions, 0x2c374a, 0x1c212c);
+      const grid = isLightBg
+        ? new THREE.GridHelper(gridSize, divisions, 0x94a3b8, 0xcbd5e1)
+        : new THREE.GridHelper(gridSize, divisions, 0x2c374a, 0x1c212c);
       grid.rotation.x = Math.PI / 2;
       if (boundingBox.valid) {
         grid.position.set(
@@ -1628,7 +1634,13 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boundingBox, displayOptions.showGrid, displayOptions.showBoundingBox]);
+  }, [
+    boundingBox,
+    displayOptions.showGrid,
+    displayOptions.showBoundingBox,
+    resolvedUiTheme,
+    appPreferences.viewportBg,
+  ]);
 
   // 2.5. 透過ストック（四角：直方体 / 丸：円柱）描画
   useEffect(() => {
@@ -2619,11 +2631,17 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     return { left: 0, top: "32%", width: "100%", height: "68%" };
   };
 
-  const bgPreset = getViewportBgPreset(appPreferences.viewportBg);
+  const isLightViewport =
+    resolvedUiTheme === "light" || appPreferences.viewportBg === "light_cad";
+  const bgPreset =
+    resolvedUiTheme === "light"
+      ? getViewportBgPreset("light_cad")
+      : getViewportBgPreset(appPreferences.viewportBg);
 
   return (
     <div
       ref={containerRef}
+      data-viewport-theme={isLightViewport ? "light" : "dark"}
       className="viewport-3d-root relative h-full w-full overflow-hidden transition-colors duration-200"
       style={{
         backgroundColor: bgPreset.backgroundColor,

@@ -479,9 +479,21 @@ body,
   animation: cmd-notice-exit-kf 220ms ease-out forwards;
 }
 
+/* スタートアップ画面の背景グリッド（ダーク / ライト両対応） */
+.welcome-screen-root {
+  background-color: #141519;
+  background-image:
+    radial-gradient(circle at 22% 18%, rgba(56, 189, 248, 0.08), transparent 44%),
+    radial-gradient(circle at 82% 80%, rgba(14, 165, 233, 0.06), transparent 42%),
+    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px;
+}
+
 /* =====================================================================
    ライトモード テーマ（html[data-theme="light"]）
-   ※ 3Dビューポート内(.viewport-3d-root)の半透明ダークHUDは3D背景視認性のため維持
+   ※ スペース区切り完全トークン一致 (~=) を使い、hover:bg-[#...] への誤爆を完全防止
+   ※ 3Dビューポート内 HUD・スタート画面・タイトルバー・モーダルまで全面統一
    ===================================================================== */
 html[data-theme="light"] {
   color-scheme: light;
@@ -501,6 +513,31 @@ html[data-theme="light"] #root {
   color: #1e293b;
 }
 
+html[data-theme="light"] .welcome-screen-root {
+  background-color: #f1f5f9;
+  background-image:
+    radial-gradient(circle at 22% 18%, rgba(2, 132, 199, 0.1), transparent 46%),
+    radial-gradient(circle at 82% 80%, rgba(14, 165, 233, 0.08), transparent 44%),
+    linear-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px;
+}
+
+html[data-theme="light"] .welcome-primary-cta {
+  background-image: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
+  border-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+html[data-theme="light"] .welcome-primary-cta *,
+html[data-theme="light"] .welcome-primary-cta p {
+  color: #ffffff !important;
+}
+html[data-theme="light"] .welcome-primary-cta kbd {
+  background-color: rgba(255, 255, 255, 0.2) !important;
+  border-color: rgba(255, 255, 255, 0.35) !important;
+  color: #ffffff !important;
+}
+
 html[data-theme="light"] ::-webkit-scrollbar-thumb {
   background: rgba(100, 116, 139, 0.34);
 }
@@ -508,119 +545,476 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
   background: rgba(71, 85, 105, 0.58);
 }
 
-/* ライトモード：アプリ全体のダーク背景ユーティリティを明色サーフェスへ変換（3Dビュー内HUDを除く） */
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#1f1f1f]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#1e1e1e]"] {
+/* 1. ライトサーフェス（最明・カード・メイン背景：#ffffff） */
+html[data-theme="light"] :is(
+  [class~="bg-[#1f1f1f]"],
+  [class~="bg-[#1e1e1e]"],
+  [class~="bg-[#1e1e1e]/60"],
+  [class~="bg-[#1d2029]/60"],
+  [class~="bg-[#1d2029]/80"],
+  [class~="bg-[#1d2029]/85"],
+  [class~="bg-[#1c202a]"],
+  [class~="bg-[#1c202b]"],
+  [class~="bg-[#1c2230]"],
+  [class~="bg-[#1d212c]"],
+  [class~="bg-[#1d2230]"],
+  [class~="bg-[#1d2332]"],
+  [class~="bg-[#1a1f2b]"],
+  [class~="bg-[#1a202c]"],
+  [class~="bg-[#1b1d23]"],
+  [class~="bg-[#1b1d23]/80"],
+  [class~="bg-[#1b1d23]/90"],
+  [class~="bg-[#1b1d24]"],
+  [class~="bg-[#1c1e24]/90"],
+  [class~="bg-[#1e2432]"],
+  [class~="bg-[#1e2433]"],
+  [class~="bg-[#1e2636]"],
+  [class~="bg-[#1e2638]"],
+  [class~="bg-[#1e2924]"]
+) {
   background-color: #ffffff !important;
 }
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#181818]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#13161d]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#14171f]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#141519]"] {
-  background-color: #eef2f7 !important;
-}
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#252526]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#151820]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#191c26]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#1f2229]"] {
+
+/* 2. ライトサーフェス（モーダル・ポップオーバー・パネル枠：#f8fafc） */
+html[data-theme="light"] :is(
+  [class~="bg-[#252526]"],
+  [class~="bg-[#25272d]"],
+  [class~="bg-[#252830]"],
+  [class~="bg-[#151820]"],
+  [class~="bg-[#151820]/60"],
+  [class~="bg-[#151820]/94"],
+  [class~="bg-[#151820]/95"],
+  [class~="bg-[#151821]"],
+  [class~="bg-[#16181e]"],
+  [class~="bg-[#161820]/96"],
+  [class~="bg-[#161922]/60"],
+  [class~="bg-[#161a24]"],
+  [class~="bg-[#191c26]"],
+  [class~="bg-[#191d27]"],
+  [class~="bg-[#191d28]"],
+  [class~="bg-[#1f2126]/90"],
+  [class~="bg-[#1f2126]/98"],
+  [class~="bg-[#1f2229]/98"],
+  [class~="bg-[#1b1e26]/98"],
+  [class~="bg-[#1b1e27]"],
+  [class~="bg-[#1b202c]"],
+  [class~="bg-[#1b202d]"],
+  [class~="bg-[#1c1d21]/95"]
+) {
   background-color: #f8fafc !important;
 }
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#1d2029]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#1c202a]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#1c202b]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#1e2432]"] {
-  background-color: #ffffff !important;
-}
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#232428]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#232836]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#2d2d30]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#242834]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#2a2d2e]"] {
-  background-color: #e6ecf4 !important;
-}
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="hover:bg-[#2d2d30]"]:hover,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="hover:bg-[#2f2f32]"]:hover,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="hover:bg-[#323233]"]:hover,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="hover:bg-[#3c3c3c]"]:hover,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="hover:bg-[#2a3040]"]:hover,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="hover:bg-[#2d3447]"]:hover,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="hover:bg-[#222224]"]:hover,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="hover:bg-[#1e222e]"]:hover {
-  background-color: #dbe4f0 !important;
+
+/* 3. ライトサーフェス（サイドバー・バー・入力欄・サブ領域：#eef2f7） */
+html[data-theme="light"] :is(
+  [class~="bg-[#181818]"],
+  [class~="bg-[#18191c]"],
+  [class~="bg-[#181a20]"],
+  [class~="bg-[#181a21]/95"],
+  [class~="bg-[#181c26]"],
+  [class~="bg-[#181c27]"],
+  [class~="bg-[#181c28]"],
+  [class~="bg-[#182030]"],
+  [class~="bg-[#19191b]"],
+  [class~="bg-[#1a1a1c]"],
+  [class~="bg-[#1a1b1e]"],
+  [class~="bg-[#1b1b1d]"],
+  [class~="bg-[#1c1c1e]"],
+  [class~="bg-[#13151b]/80"],
+  [class~="bg-[#13151b]/90"],
+  [class~="bg-[#13161d]"],
+  [class~="bg-[#13161f]"],
+  [class~="bg-[#141416]"],
+  [class~="bg-[#141519]/75"],
+  [class~="bg-[#141519]/82"],
+  [class~="bg-[#14161b]/88"],
+  [class~="bg-[#14171f]"],
+  [class~="bg-[#14171f]/80"],
+  [class~="bg-[#141720]"],
+  [class~="bg-[#141923]"],
+  [class~="bg-[#17191f]/75"],
+  [class~="bg-[#171921]"],
+  [class~="bg-[#171b24]"],
+  [class~="bg-[#171b24]/60"],
+  [class~="bg-[#0b0e14]"],
+  [class~="bg-[#0d1016]/68"],
+  [class~="bg-[#0d1017]/92"],
+  [class~="bg-[#0f1117]/90"],
+  [class~="bg-[#0f1219]"],
+  [class~="bg-[#10131b]"],
+  [class~="bg-[#11141b]"],
+  [class~="bg-[#11141c]"],
+  [class~="bg-[#11151f]"],
+  [class~="bg-[#111520]"],
+  [class~="bg-[#12141a]"],
+  [class~="bg-[#12151e]"]
+) {
+  background-color: #eef2f7 !important;
 }
 
-/* ライトモード：ボーダー色 */
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#2b2b2b]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#2f2f32]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#2c2c2e]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#323233]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#252a37]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#2a2f3d]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#2f3545]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#2c3242]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#2d3342]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#383d4a]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#3c3c3c]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#363e52]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="border-[#3b4459]"] {
-  border-color: #cbd5e1 !important;
+/* 4. ライトサーフェス（ピル・二次ボタン・バッジ・アクティブアイコン背景：#e2e8f0） */
+html[data-theme="light"] :is(
+  [class~="bg-[#20232b]"],
+  [class~="bg-[#222224]"],
+  [class~="bg-[#222226]"],
+  [class~="bg-[#222832]"],
+  [class~="bg-[#222836]"],
+  [class~="bg-[#232428]"],
+  [class~="bg-[#23252b]"],
+  [class~="bg-[#232733]"],
+  [class~="bg-[#232836]"],
+  [class~="bg-[#232938]"],
+  [class~="bg-[#242834]"],
+  [class~="bg-[#262629]"],
+  [class~="bg-[#272a33]"],
+  [class~="bg-[#2a2d2e]"],
+  [class~="bg-[#2a2d34]"],
+  [class~="bg-[#2a2e38]"],
+  [class~="bg-[#2a3040]"],
+  [class~="bg-[#2d2d2d]"],
+  [class~="bg-[#2d2d30]"],
+  [class~="bg-[#2f333c]"],
+  [class~="bg-[#333338]"],
+  [class~="bg-[#334155]"],
+  [class~="bg-[#353944]"],
+  [class~="bg-[#3f4656]"]
+) {
+  background-color: #e2e8f0 !important;
 }
 
-/* ライトモード：文字色（濃い背景のプライマリボタン内の白文字は維持） */
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#cccccc]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#d4d4d4]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#e2e8f0]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#f1f5f9]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#cbd5e1]"] {
-  color: #1e293b !important;
+/* 3D ビューポート内フローティング HUD（ライトグラス質感） */
+html[data-theme="light"] .viewport-3d-root :is(
+  [class~="bg-[#14161b]/88"],
+  [class~="bg-[#141519]/82"],
+  [class~="bg-[#13151b]/90"],
+  [class~="bg-[#13151b]/80"],
+  [class~="bg-[#181a21]/95"],
+  [class~="bg-[#1c1d21]/95"],
+  [class~="bg-[#0d1017]/92"],
+  [class~="bg-[#0d1016]/68"],
+  [class~="bg-[#0f1117]/90"],
+  [class~="bg-[#1f2126]/90"],
+  [class~="bg-[#1f2126]/98"]
+) {
+  background-color: rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12) !important;
 }
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#94a3b8]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#8e95a2]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#8b95a7]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#9aa4b5]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#969696]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#b4b4b4]"] {
-  color: #475569 !important;
-}
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#7dd3fc]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#9cdcfe]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#38bdf8]"] {
-  color: #0369a1 !important;
-}
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#4ade80]"] {
-  color: #15803d !important;
-}
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#fbbf24]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#fde68a]"] {
-  color: #b45309 !important;
-}
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#f87171]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="text-[#fca5a5]"] {
-  color: #b91c1c !important;
-}
-/* 青・赤アクセントボタン上の白文字はしっかり白を維持 */
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#0078d4]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#0284c7]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#094771]"],
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#b91c1c]"] {
-  color: #ffffff !important;
-}
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#0078d4]"] *,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#0284c7]"] *,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#094771]"] *,
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#b91c1c]"] * {
-  color: #ffffff !important;
-}
-/* テキスト単体で text-white が付いた一般テキスト（入力欄・タブ名など）をライト背景上で濃色に */
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *).text-white:not([class*="bg-[#0078d4]"]):not([class*="bg-[#0284c7]"]):not([class*="bg-[#094771]"]):not([class*="bg-[#b91c1c]"]):not([class*="bg-[#15803d]"]):not([class*="bg-[#5a1d1d]"]):not([class*="bg-[#0c4a6e]"]) {
-  color: #0f172a !important;
-}
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#0c4a6e]"] {
+
+/* ライトモード：淡い色付きサーフェス（青・緑・黄・赤・紫の半透明バッジ/アラート） */
+html[data-theme="light"] :is(
+  [class~="bg-[#0c4a6e]"],
+  [class~="bg-[#0c4a6e]/25"],
+  [class~="bg-[#0c4a6e]/35"],
+  [class~="bg-[#0c4a6e]/40"],
+  [class~="bg-[#0c4a6e]/45"],
+  [class~="bg-[#0c4a6e]/50"],
+  [class~="bg-[#0c4a6e]/55"],
+  [class~="bg-[#0c4a6e]/65"],
+  [class~="bg-[#0c4a6e]/70"],
+  [class~="bg-[#0c4a6e]/75"],
+  [class~="bg-[#111c2c]/92"],
+  [class~="bg-[#11263a]/90"],
+  [class~="bg-[#1b2434]"],
+  [class~="bg-[#1d283a]"],
+  [class~="bg-[#2b3a4a]"]
+) {
   background-color: #dbeafe !important;
   color: #0c4a6e !important;
 }
-html[data-theme="light"] :not(.viewport-3d-root):not(.viewport-3d-root *)[class*="bg-[#0c4a6e]"] * {
-  color: #0c4a6e !important;
+html[data-theme="light"] :is(
+  [class~="bg-[#0e4429]"],
+  [class~="bg-[#0e4429]/45"],
+  [class~="bg-[#0e4429]/55"],
+  [class~="bg-[#14532d]/30"],
+  [class~="bg-[#14532d]/35"],
+  [class~="bg-[#14532d]/45"],
+  [class~="bg-[#14532d]/50"],
+  [class~="bg-[#064e3b]"],
+  [class~="bg-[#064e3b]/65"],
+  [class~="bg-[#064e3b]/75"]
+) {
+  background-color: #dcfce7 !important;
+  color: #166534 !important;
+}
+html[data-theme="light"] :is(
+  [class~="bg-[#78350f]/35"],
+  [class~="bg-[#78350f]/45"],
+  [class~="bg-[#78350f]/55"],
+  [class~="bg-[#422006]/45"],
+  [class~="bg-[#422006]/55"],
+  [class~="bg-[#422006]/75"],
+  [class~="bg-[#2b1d0d]/75"],
+  [class~="bg-[#2b1f0e]/92"],
+  [class~="bg-[#2c2115]/60"],
+  [class~="bg-[#3a1f0e]/65"],
+  [class~="bg-[#7c2d12]/70"]
+) {
+  background-color: #fef3c7 !important;
+  color: #92400e !important;
+}
+html[data-theme="light"] :is(
+  [class~="bg-[#7f1d1d]/35"],
+  [class~="bg-[#7f1d1d]/40"],
+  [class~="bg-[#3b1518]"],
+  [class~="bg-[#3b151a]/70"],
+  [class~="bg-[#3b1c22]/80"],
+  [class~="bg-[#3a1616]/50"],
+  [class~="bg-[#2a1215]/92"],
+  [class~="bg-[#2a151b]/75"],
+  [class~="bg-[#2a1618]"]
+) {
+  background-color: #fee2e2 !important;
+  color: #991b1b !important;
+}
+html[data-theme="light"] [class~="bg-[#2e1065]/60"] {
+  background-color: #f3e8ff !important;
+  color: #6b21a8 !important;
+}
+
+/* ホバー色（ニュートラル系） */
+html[data-theme="light"] :is(
+  [class~="hover:bg-[#2d2d30]"],
+  [class~="hover:bg-[#2d2d32]"],
+  [class~="hover:bg-[#2f2f32]"],
+  [class~="hover:bg-[#323233]"],
+  [class~="hover:bg-[#323234]"],
+  [class~="hover:bg-[#323236]"],
+  [class~="hover:bg-[#3c3c3c]"],
+  [class~="hover:bg-[#3e3e42]"],
+  [class~="hover:bg-[#252528]"],
+  [class~="hover:bg-[#25272c]"],
+  [class~="hover:bg-[#252a36]"],
+  [class~="hover:bg-[#26344d]"],
+  [class~="hover:bg-[#263a31]"],
+  [class~="hover:bg-[#272e40]"],
+  [class~="hover:bg-[#282d3a]"],
+  [class~="hover:bg-[#282f40]"],
+  [class~="hover:bg-[#283145]"],
+  [class~="hover:bg-[#293145]"],
+  [class~="hover:bg-[#2a2d2e]"],
+  [class~="hover:bg-[#2a2d32]"],
+  [class~="hover:bg-[#2a2e38]"],
+  [class~="hover:bg-[#2a2f3b]"],
+  [class~="hover:bg-[#2a3040]"],
+  [class~="hover:bg-[#2a3142]"],
+  [class~="hover:bg-[#2a3246]"],
+  [class~="hover:bg-[#2a3347]"],
+  [class~="hover:bg-[#2a3650]"],
+  [class~="hover:bg-[#2b3140]"],
+  [class~="hover:bg-[#2d3447]"],
+  [class~="hover:bg-[#2d3548]"],
+  [class~="hover:bg-[#2f333c]"],
+  [class~="hover:bg-[#222224]"],
+  [class~="hover:bg-[#222734]"],
+  [class~="hover:bg-[#23262f]"],
+  [class~="hover:bg-[#1e222e]"],
+  [class~="hover:bg-[#1e2432]/60"],
+  [class~="hover:bg-[#141923]/88"],
+  [class~="hover:bg-[#31384c]"],
+  [class~="hover:bg-[#3a3a3f]"],
+  [class~="hover:bg-[#3a3d46]"]
+):hover {
+  background-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+/* ホバー色（青アクセント選択行：メニュー項目・ドロップダウン項目） */
+html[data-theme="light"] :is(
+  [class~="hover:bg-[#094771]"],
+  [class~="hover:bg-[#094771]/70"],
+  [class~="hover:bg-[#094771]/45"],
+  [class~="hover:bg-[#0c4a6e]/45"],
+  [class~="hover:bg-[#0c4a6e]/55"],
+  [class~="hover:bg-[#0c4a6e]/80"]
+):hover {
+  background-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+html[data-theme="light"] :is(
+  [class~="hover:bg-[#094771]"],
+  [class~="hover:bg-[#094771]/70"],
+  [class~="hover:bg-[#094771]/45"]
+):hover * {
+  color: #ffffff !important;
+}
+
+/* ボーダー色（暗色ボーダーをすべて品の良いスレート境界へ） */
+html[data-theme="light"] [class*="border-[#1"],
+html[data-theme="light"] [class*="border-[#2"],
+html[data-theme="light"] [class*="border-[#3"],
+html[data-theme="light"] [class*="border-[#4"] {
+  border-color: #cbd5e1 !important;
+}
+html[data-theme="light"] [class*="divide-[#2"],
+html[data-theme="light"] [class*="divide-[#3"] {
+  border-color: #e2e8f0 !important;
+}
+
+/* 文字色（暗色背景用の明色テキストを高コントラストな濃色へ） */
+html[data-theme="light"] :is(
+  [class~="text-[#cccccc]"],
+  [class~="text-[#d4d4d4]"],
+  [class~="text-[#e2e8f0]"],
+  [class~="text-[#f1f5f9]"],
+  [class~="text-[#f8fafc]"],
+  [class~="text-[#cbd5e1]"],
+  [class~="text-[#cbd5e1]/85"],
+  [class~="text-[#cbd5e1]/90"]
+) {
+  color: #1e293b !important;
+}
+html[data-theme="light"] :is(
+  [class~="text-[#94a3b8]"],
+  [class~="text-[#9ca3af]"],
+  [class~="text-[#8e95a2]"],
+  [class~="text-[#8b95a7]"],
+  [class~="text-[#9aa4b5]"],
+  [class~="text-[#969696]"],
+  [class~="text-[#b4b4b4]"],
+  [class~="text-[#7c8594]"],
+  [class~="text-[#7f8a9d]"],
+  [class~="text-[#858585]"],
+  [class~="text-[#787878]"],
+  [class~="text-[#7d7d7d]"],
+  [class~="text-[#6e7681]"],
+  [class~="text-[#6e7789]"]
+) {
+  color: #475569 !important;
+}
+html[data-theme="light"] :is(
+  [class~="text-[#7dd3fc]"],
+  [class~="text-[#9cdcfe]"],
+  [class~="text-[#38bdf8]"],
+  [class~="text-[#38bdf8]/70"],
+  [class~="text-[#38bdf8]/80"],
+  [class~="text-[#569cd6]"],
+  [class~="text-[#60a5fa]"],
+  [class~="text-[#bae6fd]"],
+  [class~="text-[#e0f2fe]"]
+) {
+  color: #0369a1 !important;
+}
+html[data-theme="light"] :is(
+  [class~="text-[#4ade80]"],
+  [class~="text-[#6ee7b7]"],
+  [class~="text-[#86efac]"],
+  [class~="text-[#bbf7d0]"],
+  [class~="text-[#d1fae5]"],
+  [class~="text-[#a7f3d0]"],
+  [class~="text-[#b5cea8]"],
+  [class~="text-[#6a9955]"]
+) {
+  color: #15803d !important;
+}
+html[data-theme="light"] :is(
+  [class~="text-[#fbbf24]"],
+  [class~="text-[#fde68a]"],
+  [class~="text-[#fde047]"],
+  [class~="text-[#fef3c7]"],
+  [class~="text-[#fcd34d]"],
+  [class~="text-[#dcdcaa]"],
+  [class~="text-[#e2d5c3]"],
+  [class~="text-[#fdba74]"],
+  [class~="text-[#fed7aa]"],
+  [class~="text-[#fb923c]"]
+) {
+  color: #b45309 !important;
+}
+html[data-theme="light"] :is(
+  [class~="text-[#f87171]"],
+  [class~="text-[#fca5a5]"],
+  [class~="text-[#fecaca]"],
+  [class~="text-[#fee2e2]"]
+) {
+  color: #b91c1c !important;
+}
+html[data-theme="light"] :is(
+  [class~="text-[#c084fc]"],
+  [class~="text-[#a78bfa]"],
+  [class~="text-[#c4b5fd]"],
+  [class~="text-[#ddd6fe]"],
+  [class~="text-[#e9d5ff]"],
+  [class~="text-[#f0abfc]"],
+  [class~="text-[#c586c0]"],
+  [class~="text-[#f472b6]"]
+) {
+  color: #7e22ce !important;
+}
+
+/* 濃いアクセント背景のボタン・アクティブピルのみ白文字を厳密維持（~= で hover 誤爆を完全防止！） */
+html[data-theme="light"] :is(
+  [class~="bg-[#0078d4]"],
+  [class~="bg-[#0284c7]"],
+  [class~="bg-[#094771]"],
+  [class~="bg-[#094771]/70"],
+  [class~="bg-[#094771]/80"],
+  [class~="bg-[#094771]/85"],
+  [class~="bg-[#b91c1c]"],
+  [class~="bg-[#5a1d1d]"],
+  [class~="bg-[#15803d]"],
+  [class~="bg-[#059669]"],
+  [class~="bg-[#c2410c]"],
+  [class~="bg-[#ea580c]"],
+  [class~="bg-[#7c3aed]"],
+  [class~="bg-gradient-to-r"]
+) {
+  color: #ffffff !important;
+}
+html[data-theme="light"] :is(
+  [class~="bg-[#0078d4]"],
+  [class~="bg-[#0284c7]"],
+  [class~="bg-[#094771]"],
+  [class~="bg-[#094771]/70"],
+  [class~="bg-[#094771]/80"],
+  [class~="bg-[#094771]/85"],
+  [class~="bg-[#b91c1c]"],
+  [class~="bg-[#5a1d1d]"],
+  [class~="bg-[#15803d]"],
+  [class~="bg-[#059669]"],
+  [class~="bg-[#c2410c]"],
+  [class~="bg-[#ea580c]"],
+  [class~="bg-[#7c3aed]"],
+  [class~="bg-gradient-to-r"]
+) * {
+  color: #ffffff !important;
+}
+
+/* 通常背景に置かれた text-white（入力欄・アクティブタブ・見出しなど）を濃色へ変換 */
+html[data-theme="light"] [class~="text-white"]:not(
+  [class~="bg-[#0078d4]"],
+  [class~="bg-[#0284c7]"],
+  [class~="bg-[#094771]"],
+  [class~="bg-[#094771]/70"],
+  [class~="bg-[#094771]/80"],
+  [class~="bg-[#094771]/85"],
+  [class~="bg-[#b91c1c]"],
+  [class~="bg-[#5a1d1d]"],
+  [class~="bg-[#15803d]"],
+  [class~="bg-[#059669]"],
+  [class~="bg-[#c2410c]"],
+  [class~="bg-[#ea580c]"],
+  [class~="bg-[#7c3aed]"],
+  [class~="bg-gradient-to-r"]
+) {
+  color: #0f172a !important;
+}
+
+/* テキストホバー時の白反転をライトテーマでは濃色へ（青/赤背景以外） */
+html[data-theme="light"] [class~="hover:text-white"]:not(
+  [class~="bg-[#0078d4]"],
+  [class~="bg-[#0284c7]"],
+  [class~="bg-[#094771]"],
+  [class~="hover:bg-[#094771]"],
+  [class~="hover:bg-[#094771]/70"],
+  [class~="hover:bg-[#094771]/45"],
+  [class~="hover:bg-[#0078d4]"],
+  [class~="hover:bg-[#0284c7]"],
+  [class~="hover:bg-[#0ea5e9]"],
+  [class~="hover:bg-[#1a8ad4]"],
+  [class~="hover:bg-[#b91c1c]"],
+  [class~="hover:bg-[#dc2626]"],
+  [class~="hover:bg-[#e81123]"]
+):hover {
+  color: #0f172a !important;
 }
 
 /* ライトモード：CodeMirror 6 エディタ本体 & 検索バー & Gコードトークン */

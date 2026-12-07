@@ -55,15 +55,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const cfg = activeMachineProfile.config;
 
   return (
-    <div
-      className="relative flex-1 h-full w-full overflow-y-auto flex items-center justify-center p-6 sm:p-10 select-none"
-      style={{
-        backgroundColor: "#141519",
-        backgroundImage:
-          "radial-gradient(circle at 22% 18%, rgba(56, 189, 248, 0.08), transparent 44%), radial-gradient(circle at 82% 80%, rgba(14, 165, 233, 0.06), transparent 42%), linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px)",
-        backgroundSize: "100% 100%, 100% 100%, 32px 32px, 32px 32px",
-      }}
-    >
+    <div className="welcome-screen-root relative flex-1 h-full w-full overflow-y-auto flex items-center justify-center p-6 sm:p-10 select-none">
       <div className="w-full max-w-[820px] min-w-0 space-y-7">
         {/* ブランドヘッダー */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#272a33] pb-5">
@@ -111,7 +103,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
             <button
               onClick={onOpenFile}
-              className="w-full text-left p-4 rounded-xl bg-gradient-to-br from-[#0078d4]/22 to-[#094771]/35 hover:from-[#0078d4]/34 hover:to-[#094771]/50 border border-[#0078d4]/55 hover:border-[#38bdf8]/80 transition-all shadow-lg group"
+              className="welcome-primary-cta w-full text-left p-4 rounded-xl bg-gradient-to-br from-[#0078d4]/22 to-[#094771]/35 hover:from-[#0078d4]/34 hover:to-[#094771]/50 border border-[#0078d4]/55 hover:border-[#38bdf8]/80 transition-all shadow-lg group"
             >
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-2.5 font-semibold text-sm text-white">

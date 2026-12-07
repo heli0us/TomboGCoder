@@ -129,6 +129,18 @@ export interface SplitOptions {
   lineEnding: "CRLF" | "LF";
   /** 出力文字コード */
   encoding: "Shift-JIS" | "UTF-8";
+  /** 正規表現による命名変換を有効にするか */
+  regexEnabled: boolean;
+  /** 正規表現の適用対象 ("comment": コメント文字列 / "filename": 拡張子を除く生成ファイル名全体) */
+  regexTarget: "comment" | "filename";
+  /** 正規表現の動作 ("replace": 一致箇所を置換 / "extract": 一致箇所またはキャプチャ$1を抽出) */
+  regexMode: "replace" | "extract";
+  /** 正規表現パターン */
+  regexPattern: string;
+  /** 置換後文字列（$1..$9 後方参照可。extract モードで空欄なら $1 優先または一致全体） */
+  regexReplacement: string;
+  /** 大文字・小文字を区別しない (i フラグ) */
+  regexIgnoreCase: boolean;
 }
 
 export const DEFAULT_SPLIT_OPTIONS: SplitOptions = {
@@ -145,7 +157,45 @@ export const DEFAULT_SPLIT_OPTIONS: SplitOptions = {
   bundleCalledSubprograms: false,
   lineEnding: "CRLF",
   encoding: "Shift-JIS",
+  regexEnabled: false,
+  regexTarget: "comment",
+  regexMode: "replace",
+  regexPattern: "",
+  regexReplacement: "",
+  regexIgnoreCase: true,
 };
+
+/** 分割命名ルールの正規表現構文を検証（正常時は null） */
+export function validateSplitRegex(options: SplitOptions): string | null {
+  if (!options.regexEnabled || !options.regexPattern) return null;
+  try {
+    new RegExp(options.regexPattern, options.regexIgnoreCase ? "gi" : "g");
+    return null;
+  } catch (err) {
+    return String(err);
+  }
+}
+
+/** 文字列へ正規表現の置換または抽出を適用する */
+function applySplitRegexTransform(text: string, options: SplitOptions): string {
+  if (!options.regexEnabled || !options.regexPattern) return text;
+  try {
+    if (options.regexMode === "replace") {
+      const re = new RegExp(options.regexPattern, options.regexIgnoreCase ? "gi" : "g");
+      return text.replace(re, options.regexReplacement);
+    }
+    // extract モード：最初にマッチした部分またはキャプチャグループを抽出
+    const singleRe = new RegExp(options.regexPattern, options.regexIgnoreCase ? "i" : "");
+    const m = text.match(singleRe);
+    if (!m) return "";
+    if (options.regexReplacement) {
+      return m[0].replace(singleRe, options.regexReplacement);
+    }
+    return m[1] !== undefined ? m[1] : m[0];
+  } catch {
+    return text;
+  }
+}
 
 export interface SplitOutputItem {
   id: string;
@@ -593,8 +643,12 @@ export function buildSplitOutputs(
       prog.programNumeric > 0
         ? `O${String(prog.programNumeric).padStart(4, "0")}`
         : prog.programNumber;
+    const rawCommentTransformed =
+      options.regexEnabled && options.regexTarget === "comment"
+        ? applySplitRegexTransform(prog.comment, options)
+        : prog.comment;
     const safeComment = sanitizeFileNameSegment(
-      prog.comment,
+      rawCommentTransformed,
       options.replaceSpaces,
       options.maxCommentLen,
     );
@@ -625,6 +679,9 @@ export function buildSplitOutputs(
 
     if (options.addIndex && options.namingPreset !== "custom") {
       stem = `${idxStr}_${stem}`;
+    }
+    if (options.regexEnabled && options.regexTarget === "filename") {
+      stem = applySplitRegexTransform(stem, options);
     }
     stem = sanitizeFileNameSegment(stem, options.replaceSpaces, 140) || `program_${idxStr}`;
 

@@ -186,6 +186,12 @@ export function App() {
   } | null>(null);
   const [csawModalOpen, setCsawModalOpen] = useState<boolean>(false);
   const [ncMergeSplitOpen, setNcMergeSplitOpen] = useState<boolean>(false);
+  const ncMergeSplitOpenRef = useRef<boolean>(false);
+  ncMergeSplitOpenRef.current = ncMergeSplitOpen;
+  const [mergeSplitDropEvent, setMergeSplitDropEvent] = useState<{
+    files: FileReadResult[];
+    seq: number;
+  } | null>(null);
   const [multiTabClosePrompt, setMultiTabClosePrompt] = useState<{
     tabCount: number;
     dirtyCount: number;
@@ -195,6 +201,15 @@ export function App() {
   const [appPreferences, setAppPreferences] = useState<AppPreferences>(() =>
     loadSavedAppPreferences(),
   );
+  const [resolvedUiTheme, setResolvedUiTheme] = useState<"dark" | "light">(() => {
+    const mode = appPreferences.uiTheme;
+    if (mode === "light") return "light";
+    if (mode === "dark") return "dark";
+    return typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-color-scheme: light)").matches
+      ? "light"
+      : "dark";
+  });
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateModalState>("idle");
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
@@ -759,7 +774,7 @@ export function App() {
       .catch(() => {});
   }, [hasDocument, fileName, isDirty]);
 
-  // UI テーマ（ダーク / ライト / OS連動）を html[data-theme] へリアルタイム適用
+  // UI テーマ（ダーク / ライト / OS連動）を html[data-theme] と 3Dビューポートへリアルタイム適用
   useEffect(() => {
     const mode = appPreferences.uiTheme;
     const mq =
@@ -767,9 +782,10 @@ export function App() {
         ? window.matchMedia("(prefers-color-scheme: light)")
         : null;
     const apply = () => {
-      const resolved =
+      const resolved: "dark" | "light" =
         mode === "light" ? "light" : mode === "dark" ? "dark" : mq?.matches ? "light" : "dark";
       document.documentElement.dataset.theme = resolved;
+      setResolvedUiTheme(resolved);
     };
     apply();
     if (mode === "system" && mq) {
@@ -2111,6 +2127,33 @@ export function App() {
           } else if (payload.type === "drop") {
             hasDraggedFiles = false;
             setIsDragOver(false);
+            if (!payload.paths || payload.paths.length === 0) return;
+
+            // NCファイル結合・分割ツールが開いている場合は背景エディタより優先して複数ファイルを直送
+            if (ncMergeSplitOpenRef.current) {
+              try {
+                const loaded: FileReadResult[] = [];
+                for (const p of payload.paths) {
+                  try {
+                    const f = await readNcFileByPath(p);
+                    loaded.push(f);
+                  } catch {
+                    // フォルダ等、読込不可の項目はスキップ
+                  }
+                }
+                if (!active) return;
+                if (loaded.length > 0) {
+                  setMergeSplitDropEvent((prev) => ({
+                    files: loaded,
+                    seq: (prev?.seq ?? 0) + 1,
+                  }));
+                }
+              } catch (err) {
+                setParseError(`ドロップファイルの読込に失敗しました: ${String(err)}`);
+              }
+              return;
+            }
+
             const firstPath = payload.paths[0];
             if (!firstPath) return;
             try {
@@ -3165,7 +3208,8 @@ export function App() {
             <div style={{ width: sidebarWidth }} className="shrink-0 h-full">
               <Sidebar
                 activeTab={sidebarTab}
-                parseResult={parseResult}
+                parseResult={effectiveResult}
+                fullParseResult={parseResult}
                 displayOptions={effectiveDisplayOptions}
                 onUpdateDisplayOptions={handleUpdateDisplayOptions}
                 onFocusProgram={handleFocusProgram}
@@ -3186,9 +3230,6 @@ export function App() {
                   setSettingsInitialCategory("sim_replace");
                   setSettingsOpen(true);
                 }}
-                activeProgramNumber={
-                  activeSegment?.callerProgramNumber ?? activeSegment?.programNumber ?? null
-                }
                 editToolsSubTabReq={editToolsSubTabReq}
                 replaceBatches={replaceBatches}
                 onUpdateReplaceBatches={setReplaceBatches}
@@ -3422,6 +3463,7 @@ export function App() {
                 displayOptions={effectiveDisplayOptions}
                 onUpdateDisplayOptions={handleUpdateDisplayOptions}
                 appPreferences={appPreferences}
+                resolvedUiTheme={resolvedUiTheme}
                 activeSegmentIndex={activeSegmentIndex}
                 onSelectSegmentIndex={(idx, keepPlaying) => {
                   if (!keepPlaying) {
@@ -3511,7 +3553,7 @@ export function App() {
         }}
       />
 
-      {isDragOver && <DragHoverOverlay />}
+      {isDragOver && !ncMergeSplitOpen && <DragHoverOverlay />}
 
       {pendingDrop && (
         <DropActionModal
@@ -3743,6 +3785,8 @@ export function App() {
           showToast(`結合 NC を新規タブで開きました: ${suggestedName}`);
         }}
         onNotify={(msg) => showToast(msg)}
+        isDragOver={isDragOver}
+        droppedFilesEvent={mergeSplitDropEvent}
       />
       <UpdateModal
         open={updateModalOpen}

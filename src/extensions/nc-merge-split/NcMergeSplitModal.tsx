@@ -16,10 +16,13 @@ import {
   Import,
   Plus,
   RefreshCw,
+  Regex,
   Scissors,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
+import type { FileReadResult } from "../../types/nc";
 import {
   openFolderDialog,
   openMultipleNcFilesDialog,
@@ -38,6 +41,7 @@ import {
   analyzeMergeItems,
   buildSplitOutputs,
   formatByteSize,
+  validateSplitRegex,
 } from "./ncMergeSplitEngine";
 
 export interface NcMergeSplitCurrentDoc {
@@ -58,7 +62,45 @@ interface NcMergeSplitModalProps {
   onOpenMergedInNewTab?: (content: string, suggestedName: string, encoding: string) => void;
   /** 完了・エラー通知コールバック */
   onNotify?: (message: string) => void;
+  /** ウィンドウへのファイル D&D ホバー中フラグ（モーダル上に専用ドロップ案内を表示） */
+  isDragOver?: boolean;
+  /** モーダル表示中にネイティブ D&D で受け取ったファイル群（背景エディタより優先） */
+  droppedFilesEvent?: { files: FileReadResult[]; seq: number } | null;
 }
+
+const REGEX_NAMING_PRESETS: ReadonlyArray<{
+  label: string;
+  target: "comment" | "filename";
+  mode: "replace" | "extract";
+  pattern: string;
+  replacement: string;
+  hint: string;
+}> = [
+  {
+    label: "前半トークン抽出",
+    target: "comment",
+    mode: "extract",
+    pattern: "^([A-Za-z0-9_-]+)",
+    replacement: "$1",
+    hint: "コメント先頭の図番・品番（空白や記号の前まで）を抽出",
+  },
+  {
+    label: "末尾の日付除去",
+    target: "comment",
+    mode: "replace",
+    pattern: "[_\\s-]*(?:20\\d{2}[/-]?\\d{2}[/-]?\\d{2})$",
+    replacement: "",
+    hint: "末尾の 20261207 / 2026-12-07 等を削除",
+  },
+  {
+    label: "記号以降を削除",
+    target: "comment",
+    mode: "replace",
+    pattern: "\\s*[/(（].*$",
+    replacement: "",
+    hint: "スラッシュや括弧以降の補足情報を除去",
+  },
+];
 
 const EXTENSION_OPTIONS = [".nc", ".NC", ".dnc", ".DNC", ".tap", ".txt", ""] as const;
 const MEMORY_LIMIT_PRESETS = [
@@ -79,6 +121,8 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
   subprogramDirs = [],
   onOpenMergedInNewTab,
   onNotify,
+  isDragOver = false,
+  droppedFilesEvent = null,
 }) => {
   const [mode, setMode] = useState<"merge" | "split">("merge");
 
@@ -140,6 +184,49 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+
+  // モーダル表示中にドロップされたファイルを現在のタブ（結合 or 分割）へ直接取り込む
+  const lastDropSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!open || !droppedFilesEvent || droppedFilesEvent.seq === lastDropSeqRef.current) return;
+    lastDropSeqRef.current = droppedFilesEvent.seq;
+    const files = droppedFilesEvent.files;
+    if (files.length === 0) return;
+
+    if (mode === "merge") {
+      const now = Date.now();
+      setMergeNotice(null);
+      setMergeItems((prev) => [
+        ...prev,
+        ...files.map((f, idx) => ({
+          id: `merge-drop-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          fileName: f.fileName,
+          filePath: f.path,
+          encoding: f.encoding,
+          content: f.content,
+        })),
+      ]);
+      setMergeNotice({
+        kind: "ok",
+        text: `ドロップされた ${files.length} 件の NC ファイルを結合リストへ追加しました`,
+      });
+    } else {
+      const first = files[0];
+      setSplitNotice(null);
+      setSplitSource({
+        fileName: first.fileName,
+        filePath: first.path,
+        content: first.content,
+      });
+      setExpandedSplitId(null);
+      setSplitNotice({
+        kind: "ok",
+        text: `ドロップされた ${first.fileName} を分割対象として読み込みました`,
+      });
+    }
+  }, [open, droppedFilesEvent, mode]);
+
+  const splitRegexError = useMemo(() => validateSplitRegex(splitOptions), [splitOptions]);
 
   // リアルタイム結合分析
   const mergeAnalysis = useMemo(
@@ -381,9 +468,26 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[1060px] h-[min(88vh,740px)] bg-[#151820] border border-[#2f3545] rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.7)] overflow-hidden flex flex-col select-none text-xs"
+        className="relative w-full max-w-[1060px] h-[min(88vh,740px)] bg-[#151820] border border-[#2f3545] rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.7)] overflow-hidden flex flex-col select-none text-xs"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* モーダル専用ファイルドロップ案内オーバーレイ */}
+        {isDragOver && (
+          <div className="absolute inset-0 z-40 pointer-events-none bg-[#0078d4]/18 backdrop-blur-[2px] flex items-center justify-center p-8">
+            <div className="border-2 border-dashed border-[#38bdf8] bg-[#151820]/95 rounded-2xl px-8 py-6 shadow-2xl text-center space-y-2 max-w-md">
+              <Upload className="w-9 h-9 text-[#38bdf8] mx-auto" />
+              <div className="text-[14px] font-semibold text-white">
+                {mode === "merge"
+                  ? "ここにドロップして結合リストへ追加（複数可）"
+                  : "ここにドロップして分割対象として読み込み"}
+              </div>
+              <div className="text-[11px] text-[#94a3b8]">
+                背景エディタには影響せず、この結合・分割ツール内へ直接取り込まれます
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ヘッダー */}
         <div className="px-5 py-3 border-b border-[#252a37] bg-[#191c26] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -509,7 +613,7 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
                       結合する NC ファイルを追加してください
                     </div>
                     <p className="text-[10.5px] leading-relaxed">
-                      複数ファイルをまとめて追加でき、ドラッグや ↑↓ で結合順序を自由に並び替えられます。
+                      ボタンまたは<strong className="text-[#e2e8f0]">ドラッグ＆ドロップ</strong>で複数ファイルをまとめて追加でき、ドラッグや ↑↓ で結合順序を自由に並び替えられます。
                     </p>
                   </div>
                 ) : (
@@ -1182,6 +1286,130 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
                       className="w-full bg-[#13161f] border border-[#2f3646] rounded px-2 py-1 font-mono text-[#e2e8f0]"
                     />
                   </div>
+                </div>
+
+                {/* 正規表現による命名ルール変換 */}
+                <div className="pt-2 border-t border-[#262c3b] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-medium text-[#e2e8f0]">
+                      <input
+                        type="checkbox"
+                        checked={splitOptions.regexEnabled}
+                        onChange={(e) =>
+                          setSplitOptions((o) => ({ ...o, regexEnabled: e.target.checked }))
+                        }
+                        className="accent-[#0284c7]"
+                      />
+                      <Regex className="w-3.5 h-3.5 text-[#38bdf8]" />
+                      <span>正規表現でファイル名を加工</span>
+                    </label>
+                    {splitOptions.regexEnabled && (
+                      <label className="flex items-center gap-1 cursor-pointer text-[10px] text-[#94a3b8]">
+                        <input
+                          type="checkbox"
+                          checked={splitOptions.regexIgnoreCase}
+                          onChange={(e) =>
+                            setSplitOptions((o) => ({ ...o, regexIgnoreCase: e.target.checked }))
+                          }
+                          className="accent-[#0284c7]"
+                        />
+                        <span>大小無視</span>
+                      </label>
+                    )}
+                  </div>
+
+                  {splitOptions.regexEnabled && (
+                    <div className="space-y-1.5 rounded-lg bg-[#141720] border border-[#2a3144] p-2">
+                      <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                        <select
+                          value={splitOptions.regexTarget}
+                          onChange={(e) =>
+                            setSplitOptions((o) => ({
+                              ...o,
+                              regexTarget: e.target.value as "comment" | "filename",
+                            }))
+                          }
+                          className="bg-[#1b202d] border border-[#2f3646] rounded px-1.5 py-1 text-[#e2e8f0]"
+                          title="正規表現を適用する対象"
+                        >
+                          <option value="comment">対象: コメント</option>
+                          <option value="filename">対象: 生成名全体</option>
+                        </select>
+                        <select
+                          value={splitOptions.regexMode}
+                          onChange={(e) =>
+                            setSplitOptions((o) => ({
+                              ...o,
+                              regexMode: e.target.value as "replace" | "extract",
+                            }))
+                          }
+                          className="bg-[#1b202d] border border-[#2f3646] rounded px-1.5 py-1 text-[#e2e8f0]"
+                          title="置換または一致箇所・グループ抽出"
+                        >
+                          <option value="replace">モード: 置換</option>
+                          <option value="extract">モード: 抽出 ($1)</option>
+                        </select>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={splitOptions.regexPattern}
+                        onChange={(e) =>
+                          setSplitOptions((o) => ({ ...o, regexPattern: e.target.value }))
+                        }
+                        placeholder="正規表現パターン (例: ^DRAW:([A-Z0-9-]+))"
+                        className={`w-full bg-[#10131b] border rounded px-2 py-1 font-mono text-[11px] text-[#fca5a5] focus:outline-none ${
+                          splitRegexError
+                            ? "border-[#ef4444]"
+                            : "border-[#2f3646] focus:border-[#38bdf8]"
+                        }`}
+                      />
+                      <input
+                        type="text"
+                        value={splitOptions.regexReplacement}
+                        onChange={(e) =>
+                          setSplitOptions((o) => ({ ...o, regexReplacement: e.target.value }))
+                        }
+                        placeholder={
+                          splitOptions.regexMode === "extract"
+                            ? "抽出形式 (空欄で $1 または一致全体 / 例: PART_$1)"
+                            : "置換後 (空欄で削除 / $1..$9 後方参照可)"
+                        }
+                        className="w-full bg-[#10131b] border border-[#2f3646] focus:border-[#38bdf8] rounded px-2 py-1 font-mono text-[11px] text-[#86efac] focus:outline-none"
+                      />
+
+                      {splitRegexError && (
+                        <div className="text-[10px] text-[#fca5a5] flex items-center gap-1">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{splitRegexError}</span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        <span className="text-[9.5px] text-[#7f8a9d]">例:</span>
+                        {REGEX_NAMING_PRESETS.map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              setSplitOptions((o) => ({
+                                ...o,
+                                regexEnabled: true,
+                                regexTarget: preset.target,
+                                regexMode: preset.mode,
+                                regexPattern: preset.pattern,
+                                regexReplacement: preset.replacement,
+                              }))
+                            }
+                            title={preset.hint}
+                            className="px-1.5 py-0.5 rounded bg-[#232836] hover:bg-[#31384c] text-[9.5px] text-[#7dd3fc] transition-colors"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1.5 pt-1 border-t border-[#262c3b] text-[11px] text-[#cbd5e1]">

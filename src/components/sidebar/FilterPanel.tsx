@@ -20,7 +20,10 @@ import {
 } from "../../utils/viewportColors";
 
 interface FilterPanelProps {
+  /** O番号フィルタ適用後のアクティブ解析結果（工具T/H/D・範囲・ストックに適用） */
   parseResult: ParseResult | null;
+  /** O番号フィルタ前の全体解析結果（O番号チェック一覧の維持用） */
+  fullParseResult?: ParseResult | null;
   displayOptions: DisplayOptions;
   onUpdateDisplayOptions: (patch: Partial<DisplayOptions>) => void;
   onFocusProgram?: (prog: string, firstLine: number) => void;
@@ -174,6 +177,7 @@ function loadSavedFilterSections(): FilterSectionOpenState {
 
 export const FilterPanel: React.FC<FilterPanelProps> = ({
   parseResult,
+  fullParseResult,
   displayOptions,
   onUpdateDisplayOptions,
   onFocusProgram,
@@ -237,10 +241,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     }
   };
 
-  const programStats = useMemo(() => computeProgramStats(parseResult), [parseResult]);
+  const programSource = fullParseResult ?? parseResult;
+  const programStats = useMemo(() => computeProgramStats(programSource), [programSource]);
   const subCallersMap = useMemo(
-    () => buildSubCallersMap(parseResult?.programSubCalls),
-    [parseResult?.programSubCalls],
+    () => buildSubCallersMap(programSource?.programSubCalls),
+    [programSource?.programSubCalls],
   );
 
   const toggleProgramVisibility = (prog: string) => {
@@ -252,7 +257,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       hiddenPrograms: nextHidden,
     });
     // チェック操作の結果、表示中のO番号が1件だけになった場合も該当O番号へエディタ頭出し
-    const all = parseResult?.detectedPrograms ?? [];
+    const all = programSource?.detectedPrograms ?? [];
     const remaining = all.filter((p) => !nextHidden.includes(p));
     if (remaining.length === 1) {
       const onlyProg = remaining[0];
@@ -264,9 +269,13 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   };
 
   const soloProgram = (prog: string) => {
-    const all = parseResult?.detectedPrograms ?? [];
+    const all = programSource?.detectedPrograms ?? [];
     onUpdateDisplayOptions({
-      hiddenPrograms: getProgramSoloHiddenList(all, prog, parseResult?.programSubCalls),
+      hiddenPrograms: getProgramSoloHiddenList(all, prog, programSource?.programSubCalls),
+      // 単独O番号へ切り替えた際、前のT/H/D非表示が残って空表示にならないよう解除
+      hiddenTools: [],
+      hiddenHNumbers: [],
+      hiddenDNumbers: [],
     });
     const stat = programStats.get(prog);
     if (stat) {
@@ -545,10 +554,10 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       </AccordionSection>
 
       {/* 2. プログラム番号 (O番号：大量時は上下いっぱいに可変伸長・コメント表示) */}
-      {parseResult && parseResult.detectedPrograms.length > 0 && (
+      {programSource && programSource.detectedPrograms.length > 0 && (
         <AccordionSection
           title="プログラム番号 (O)"
-          badge={parseResult.detectedPrograms.length}
+          badge={programSource.detectedPrograms.length}
           open={sections.programs}
           onToggle={() => toggleSection("programs")}
           className={sections.programs ? "flex-1 min-h-0 flex flex-col" : "shrink-0"}
@@ -563,11 +572,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                   全表示
                 </button>
               )}
-              {displayOptions.hiddenPrograms.length < parseResult.detectedPrograms.length && (
+              {displayOptions.hiddenPrograms.length < programSource.detectedPrograms.length && (
                 <button
                   onClick={() =>
                     onUpdateDisplayOptions({
-                      hiddenPrograms: [...parseResult.detectedPrograms],
+                      hiddenPrograms: [...programSource.detectedPrograms],
                     })
                   }
                   className="text-[#8e95a2] hover:text-white"
@@ -579,17 +588,17 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
           }
         >
           <div className="space-y-1 flex-1 min-h-[160px] overflow-y-auto pr-0.5">
-            {parseResult.detectedPrograms.map((prog) => {
+            {programSource.detectedPrograms.map((prog) => {
               const visible = !displayOptions.hiddenPrograms.includes(prog);
               const isSolo = isProgramSoloActive(
-                parseResult.detectedPrograms,
+                programSource.detectedPrograms,
                 displayOptions.hiddenPrograms,
                 prog,
-                parseResult.programSubCalls,
+                programSource.programSubCalls,
               );
               const callers = subCallersMap.get(prog);
               const isSubProgram = Boolean(callers && callers.size > 0);
-              const calledSubs = parseResult.programSubCalls?.[prog] ?? [];
+              const calledSubs = programSource.programSubCalls?.[prog] ?? [];
               const stat = programStats.get(prog);
               const comment = stat?.comment ?? "";
               const timeSec = stat?.timeSec ?? 0;
@@ -641,7 +650,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                     <span className="text-[10px] font-mono text-[#38bdf8]">
                       {formatDuration(timeSec)}
                     </span>
-                    {parseResult.detectedPrograms.length > 1 && (
+                    {programSource.detectedPrograms.length > 1 && (
                       <button
                         onClick={() => soloProgram(prog)}
                         className={`text-[10px] px-1.5 py-0.5 rounded transition-all ${
