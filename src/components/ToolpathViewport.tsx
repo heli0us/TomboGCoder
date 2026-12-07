@@ -447,6 +447,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   const tomboModeRef = useRef(tomboMode);
   tomboModeRef.current = tomboMode;
   const tomboHeadingRef = useRef<number | null>(null);
+  // C-SAW (丸ノコ) の C 軸旋回角度（現在角・目標角・初期化フラグ）
+  const sawYawRef = useRef({ current: 0, target: 0, initialized: false, active: false });
   const showToolWidthRef = useRef(displayOptions.showToolWidthFill);
   showToolWidthRef.current = displayOptions.showToolWidthFill;
   const showCompPathRef = useRef(displayOptions.showCompensatedPath);
@@ -595,6 +597,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       if (tipLine) tipLine.visible = false;
       if (activeTwLine) activeTwLine.visible = false;
       if (toolGroup) toolGroup.visible = false;
+      sawYawRef.current.initialized = false;
+      sawYawRef.current.active = false;
 
       if (droXRef.current) droXRef.current.textContent = lastSeg.end.x.toFixed(3);
       if (droYRef.current) droYRef.current.textContent = lastSeg.end.y.toFixed(3);
@@ -740,19 +744,22 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       if (showTool) {
         const dia = seg.modalState.toolDiameter > 0 ? seg.modalState.toolDiameter : 6.0;
         const shape: ToolShape = seg.modalState.toolShape || "endmill";
+        const sawOffset = shape === "saw" ? (seg.modalState.toolCenterOffset ?? 0) : 0;
         const key = tomboModeRef.current
           ? `tombo:${dia.toFixed(3)}`
-          : `${dia.toFixed(3)}:${shape}`;
+          : `${dia.toFixed(3)}:${shape}:${sawOffset.toFixed(3)}`;
         if (toolBuiltKeyRef.current !== key) {
           if (tomboModeRef.current) {
             rebuildTomboToolMesh(toolGroup, dia);
           } else {
-            rebuildToolMeshes(toolGroup, dia, shape);
+            rebuildToolMeshes(toolGroup, dia, shape, sawOffset);
           }
           toolBuiltKeyRef.current = key;
         }
         // トンボ降臨モード時は進行方向の水平角度を更新
         if (tomboModeRef.current) {
+          sawYawRef.current.active = false;
+          toolGroup.rotation.z = 0;
           if (partial.length >= 2) {
             const pA = partial[partial.length - 2];
             const pB = partial[partial.length - 1];
@@ -768,6 +775,70 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
               tomboHeadingRef.current = Math.atan2(dy, dx);
             }
           }
+        } else if (shape === "saw") {
+          // C-SAW (丸ノコ)：切削方向（水平/垂直/斜め/円弧接線）へ忠実に C 軸旋回
+          // 往復カットで非対称オフセット(C0:+Y / C90:-X)が一貫するよう [-PI/4, 3*PI/4) へ正規化
+          const normalizeSawYaw = (dx: number, dy: number): number => {
+            let a = Math.atan2(dy, dx);
+            while (a < -Math.PI * 0.25) a += Math.PI;
+            while (a >= Math.PI * 0.75) a -= Math.PI;
+            return a;
+          };
+          const isCutMotion = (m: PathSegment["motionType"]) =>
+            m === "linear" || m === "arc_cw" || m === "arc_ccw";
+
+          let resolvedYaw: number | null = null;
+          if (isCutMotion(seg.motionType)) {
+            if (partial.length >= 2) {
+              const pA = partial[partial.length - 2];
+              const pB = partial[partial.length - 1];
+              const dx = pB.x - pA.x;
+              const dy = pB.y - pA.y;
+              if (Math.hypot(dx, dy) > 1e-3) {
+                resolvedYaw = normalizeSawYaw(dx, dy);
+              }
+            }
+            if (resolvedYaw === null) {
+              const dx = seg.end.x - seg.start.x;
+              const dy = seg.end.y - seg.start.y;
+              if (Math.hypot(dx, dy) > 0.05) {
+                resolvedYaw = normalizeSawYaw(dx, dy);
+              }
+            }
+          }
+          // プランジ（Z切込）や早送りアプローチ中は次の同工具水平切削方向を先読みして向きを揃える
+          if (resolvedYaw === null) {
+            for (let look = clampedIdx + 1; look < Math.min(segs.length, clampedIdx + 10); look++) {
+              const nextSeg = segs[look];
+              if (nextSeg.toolNumber !== seg.toolNumber) break;
+              if (!isCutMotion(nextSeg.motionType)) continue;
+              const dx = nextSeg.end.x - nextSeg.start.x;
+              const dy = nextSeg.end.y - nextSeg.start.y;
+              if (Math.hypot(dx, dy) > 0.05) {
+                resolvedYaw = normalizeSawYaw(dx, dy);
+                break;
+              }
+            }
+          }
+
+          const sy = sawYawRef.current;
+          sy.active = true;
+          if (resolvedYaw !== null) {
+            sy.target = resolvedYaw;
+            if (!sy.initialized || !isPlayingRef.current) {
+              sy.current = resolvedYaw;
+              sy.initialized = true;
+            }
+          } else if (!sy.initialized) {
+            sy.current = 0;
+            sy.target = 0;
+            sy.initialized = true;
+          }
+          toolGroup.rotation.z = sy.current;
+        } else {
+          sawYawRef.current.active = false;
+          sawYawRef.current.initialized = false;
+          toolGroup.rotation.z = 0;
         }
         toolGroup.position.set(pos.x, pos.y, pos.z);
       }
@@ -1613,8 +1684,28 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
             if (seg.spindleSpeed > 0 && toolGroup.visible && !tomboModeRef.current) {
               const flute = toolGroup.getObjectByName("spindle_flute");
               if (flute) {
-                flute.rotation.z -= dt * Math.min(45, (seg.spindleSpeed / 60) * 0.25 + 6);
+                const spinStep = dt * Math.min(45, (seg.spindleSpeed / 60) * 0.25 + 6);
+                if (flute.userData.spinAxis === "y") {
+                  // 丸ノコ (C-SAW) はブレードの車軸（ローカル Y 軸）周りに回転
+                  flute.rotation.y += spinStep;
+                } else {
+                  flute.rotation.z -= spinStep;
+                }
               }
+            }
+
+            // C-SAW の C 軸旋回を最短角度差で滑らかに補間追従
+            if (sawYawRef.current.active && toolGroup.visible && !tomboModeRef.current) {
+              const sy = sawYawRef.current;
+              let diff = sy.target - sy.current;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              if (Math.abs(diff) > 1e-4) {
+                sy.current += diff * (1 - Math.exp(-dt * 18));
+              } else {
+                sy.current = sy.target;
+              }
+              toolGroup.rotation.z = sy.current;
             }
 
             if (sim.lastReportedIdx !== curStep) {

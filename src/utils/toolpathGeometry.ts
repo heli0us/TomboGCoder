@@ -1640,7 +1640,12 @@ export function buildToolWidthFillMesh(
 }
 
 /** T番号の工具径と工具形状に応じた 3D工具メッシュを構築 */
-export function rebuildToolMeshes(group: THREE.Group, diameter: number, shape: ToolShape): void {
+export function rebuildToolMeshes(
+  group: THREE.Group,
+  diameter: number,
+  shape: ToolShape,
+  centerOffset = 0,
+): void {
   disposeGroupChildren(group);
 
   const dia = diameter > 0 ? diameter : 6.0;
@@ -1655,11 +1660,116 @@ export function rebuildToolMeshes(group: THREE.Group, diameter: number, shape: T
     metalness: 0.48,
     roughness: 0.28,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.85,
   });
+
+  // 丸ノコ (C-SAW) 専用：ローカル +X 方向に切る垂直ディスクブレード（車軸 = Y軸、C軸旋回 = toolGroup.rotation.z）
+  if (shape === "saw") {
+    const bladeRadius = Math.max(20, dia * 5.8);
+    const yShift = centerOffset; // ローカル +Y へシフト（C0: +Y、C90(rotZ=+90°): -X に完全一致）
+
+    // 車軸中心 (0, yShift, bladeRadius) に回転グループを配置し、ローカル Y 軸周りに実機同様スピンさせる
+    const bladeSpinGroup = new THREE.Group();
+    bladeSpinGroup.name = "spindle_flute";
+    bladeSpinGroup.userData.spinAxis = "y";
+    bladeSpinGroup.position.set(0, yShift, bladeRadius);
+
+    // ディスクブレード本体
+    const bladeGeo = new THREE.CylinderGeometry(bladeRadius, bladeRadius, dia, 36);
+    bladeSpinGroup.add(new THREE.Mesh(bladeGeo, fluteMat));
+
+    // 回転方向が視覚的にくっきり分かる放射スリット＆チップ装飾（6本）
+    const slotMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.42,
+    });
+    for (let k = 0; k < 6; k++) {
+      const ang = (k / 6) * Math.PI * 2;
+      const slotLen = bladeRadius * 0.46;
+      const slotGeo = new THREE.BoxGeometry(slotLen, dia + 0.25, Math.max(0.7, bladeRadius * 0.045));
+      const slotMesh = new THREE.Mesh(slotGeo, slotMat);
+      const rMid = bladeRadius * 0.66;
+      slotMesh.position.set(Math.cos(ang) * rMid, 0, Math.sin(ang) * rMid);
+      slotMesh.rotation.y = -ang;
+      bladeSpinGroup.add(slotMesh);
+    }
+
+    // 外周エッジリング（超硬チップの金属感）
+    const rimGeo = new THREE.TorusGeometry(bladeRadius, Math.max(0.35, dia * 0.24), 8, 36);
+    rimGeo.rotateX(Math.PI / 2);
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.78,
+      roughness: 0.22,
+    });
+    bladeSpinGroup.add(new THREE.Mesh(rimGeo, rimMat));
+
+    // 中心フランジ
+    const flangeGeo = new THREE.CylinderGeometry(
+      bladeRadius * 0.32,
+      bladeRadius * 0.32,
+      dia + 2.4,
+      20,
+    );
+    const flangeMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      metalness: 0.74,
+      roughness: 0.26,
+    });
+    bladeSpinGroup.add(new THREE.Mesh(flangeGeo, flangeMat));
+
+    // 固定ヘッド側：上部のアーバー＆スピンドルホルダー（C軸と一緒に向きが変わるがスピンしない）
+    const holderMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      metalness: 0.68,
+      roughness: 0.34,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const arborGeo = new THREE.CylinderGeometry(
+      Math.max(4.5, dia * 1.4),
+      Math.max(3.8, dia * 1.2),
+      shankLen,
+      20,
+    );
+    arborGeo.rotateX(Math.PI / 2);
+    arborGeo.translate(0, yShift, bladeRadius * 2 + shankLen * 0.45);
+
+    // 上部ガードカバー（ブレード上縁を覆うコの字風フレーム）
+    const guardGeo = new THREE.BoxGeometry(bladeRadius * 1.3, dia + 4.4, bladeRadius * 0.42);
+    guardGeo.translate(0, yShift, bladeRadius * 1.88);
+    const guardMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      metalness: 0.6,
+      roughness: 0.38,
+      transparent: true,
+      opacity: 0.72,
+    });
+
+    // 切込接地点のスリットマーカー（進行方向と刃厚が一目で分かる底面バー）
+    const footGeo = new THREE.PlaneGeometry(bladeRadius * 0.85, Math.max(0.6, dia));
+    const footMat = new THREE.MeshBasicMaterial({
+      color: HOVER_COLORS.activeSelectedBlockNum,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const footMarker = new THREE.Mesh(footGeo, footMat);
+    footMarker.position.set(0, yShift, 0.06);
+
+    group.add(
+      bladeSpinGroup,
+      new THREE.Mesh(arborGeo, holderMat),
+      new THREE.Mesh(guardGeo, guardMat),
+      footMarker,
+    );
+    return;
+  }
 
   const fluteGroup = new THREE.Group();
   fluteGroup.name = "spindle_flute";
+  fluteGroup.userData.spinAxis = "z";
 
   if (shape === "drill" || shape === "chamfer") {
     const tipHeight = shape === "chamfer" ? radius : radius * 0.6;
@@ -1694,29 +1804,6 @@ export function rebuildToolMeshes(group: THREE.Group, diameter: number, shape: T
     bodyGeo.rotateX(Math.PI / 2);
     bodyGeo.translate(0, 0, tipHeight + (fluteLen - tipHeight) * 0.5);
     fluteGroup.add(new THREE.Mesh(bodyGeo, fluteMat));
-  } else if (shape === "saw") {
-    // 丸ノコ (C-SAW)：刃厚 dia の垂直ディスクブレード＋中心フランジ
-    const bladeRadius = Math.max(18, dia * 5.5);
-    const bladeGeo = new THREE.CylinderGeometry(bladeRadius, bladeRadius, dia, 28);
-    bladeGeo.translate(0, 0, bladeRadius);
-    fluteGroup.add(new THREE.Mesh(bladeGeo, fluteMat));
-
-    const flangeGeo = new THREE.CylinderGeometry(
-      bladeRadius * 0.34,
-      bladeRadius * 0.34,
-      dia + 2.2,
-      18,
-    );
-    fluteGroup.add(
-      new THREE.Mesh(
-        flangeGeo.translate(0, 0, bladeRadius),
-        new THREE.MeshStandardMaterial({
-          color: 0x94a3b8,
-          metalness: 0.72,
-          roughness: 0.28,
-        }),
-      ),
-    );
   } else {
     const bodyGeo = new THREE.CylinderGeometry(radius, radius, fluteLen, 16);
     bodyGeo.rotateX(Math.PI / 2);
