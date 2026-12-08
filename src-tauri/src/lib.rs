@@ -5,6 +5,7 @@ mod macro_engine;
 mod models;
 mod parser;
 mod simulator;
+mod syntax_check;
 
 use encoding_rs::{SHIFT_JIS, UTF_8};
 use models::{FileReadResult, NcParseRequest, ParseResult};

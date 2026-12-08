@@ -600,10 +600,15 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       sawYawRef.current.initialized = false;
       sawYawRef.current.active = false;
 
+      const lastIsRapid =
+        lastSeg.motionType === "rapid" || lastSeg.motionType === "canned_rapid";
       if (droXRef.current) droXRef.current.textContent = lastSeg.end.x.toFixed(3);
       if (droYRef.current) droYRef.current.textContent = lastSeg.end.y.toFixed(3);
       if (droZRef.current) droZRef.current.textContent = lastSeg.end.z.toFixed(3);
-      if (droFeedRef.current) droFeedRef.current.textContent = `F${lastSeg.feedRate.toFixed(0)}`;
+      if (droFeedRef.current) {
+        droFeedRef.current.textContent = `F${lastSeg.feedRate.toFixed(0)}`;
+        droFeedRef.current.style.color = lastIsRapid ? "#38bdf8" : "";
+      }
       if (droSpindleRef.current) {
         droSpindleRef.current.textContent = `S${lastSeg.spindleSpeed.toFixed(0)}`;
       }
@@ -662,11 +667,17 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
     const { pos, partial } = samplePolylineAt(seg.points, progress);
 
-    // 実機CNC風 DRO を 60fps リアルタイム更新
+    const isSegVisible = visibleCompIdSetRef.current.has(seg.id);
+    const isRapidSeg = seg.motionType === "rapid" || seg.motionType === "canned_rapid";
+
+    // 実機CNC風 DRO を 60fps リアルタイム更新（G00早送り時は実効早送り速度をシアン色で強調）
     if (droXRef.current) droXRef.current.textContent = pos.x.toFixed(3);
     if (droYRef.current) droYRef.current.textContent = pos.y.toFixed(3);
     if (droZRef.current) droZRef.current.textContent = pos.z.toFixed(3);
-    if (droFeedRef.current) droFeedRef.current.textContent = `F${seg.feedRate.toFixed(0)}`;
+    if (droFeedRef.current) {
+      droFeedRef.current.textContent = `F${seg.feedRate.toFixed(0)}`;
+      droFeedRef.current.style.color = isRapidSeg ? "#38bdf8" : "";
+    }
     if (droSpindleRef.current) {
       droSpindleRef.current.textContent = `S${seg.spindleSpeed.toFixed(0)}`;
     }
@@ -679,9 +690,6 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
           ? `${seg.modalState.motionCode} ${seg.modalState.compMode === "Left" ? "G41" : "G42"}`
           : seg.modalState.motionCode;
     }
-
-    const isSegVisible = visibleCompIdSetRef.current.has(seg.id);
-    const isRapidSeg = seg.motionType === "rapid" || seg.motionType === "canned_rapid";
 
     if (tipLine) {
       if (partial.length >= 2 && isSegVisible && showCompPathRef.current) {
@@ -2464,22 +2472,61 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       addCadMarker(snapHover.snap.pos, snapHover.snap.kind, 16);
     }
 
-    // ホバー記憶中の円弧中心ターゲット（円弧の線からカーソルを離しても見失わないよう ⊕ と薄いガイドを維持）
-    if (measureMode && wokenArcCenter) {
+    // 外形／円弧フォーカス後に一定期間（6秒間）中心 ⊕ をくっきりハイライト維持（通常モード・計測モード共通）
+    if (wokenArcCenter) {
       const alreadySnappingSame =
+        measureMode &&
         snapHover?.snap.kind === "center" &&
         Math.abs(snapHover.snap.pos.x - wokenArcCenter.pos.x) < 1e-3 &&
         Math.abs(snapHover.snap.pos.y - wokenArcCenter.pos.y) < 1e-3 &&
         Math.abs(snapHover.snap.pos.z - wokenArcCenter.pos.z) < 1e-3;
       if (!alreadySnappingSame) {
-        addCadMarker(wokenArcCenter.pos, "center", 14.5);
-        const primary = wokenArcCenter.sourceSegments?.find((s) => s.points.length >= 2);
-        if (primary) {
-          const cVec = new THREE.Vector3(
-            wokenArcCenter.pos.x,
-            wokenArcCenter.pos.y,
-            wokenArcCenter.pos.z,
-          );
+        addCadMarker(wokenArcCenter.pos, "center", 17.5);
+        const cVec = new THREE.Vector3(
+          wokenArcCenter.pos.x,
+          wokenArcCenter.pos.y,
+          wokenArcCenter.pos.z,
+        );
+        // 中心を見失わないよう外周リングを画面相対サイズで強調表示
+        const ringPts: THREE.Vector3[] = [];
+        const ringDivs = 32;
+        for (let i = 0; i < ringDivs; i++) {
+          const ang = (i / ringDivs) * Math.PI * 2;
+          ringPts.push(new THREE.Vector3(Math.cos(ang), Math.sin(ang), 0));
+        }
+        const haloRing = new THREE.LineLoop(
+          new THREE.BufferGeometry().setFromPoints(ringPts),
+          new THREE.LineBasicMaterial({
+            color: MEASURE_COLORS.snap.center.num,
+            transparent: true,
+            opacity: 0.82,
+            depthTest: false,
+          }),
+        );
+        haloRing.position.copy(cVec);
+        haloRing.userData.screenPx = 14.0;
+        haloRing.renderOrder = 19;
+        mg.add(haloRing);
+
+        const validSources = (wokenArcCenter.sourceSegments ?? []).filter((s) => s.points.length >= 2);
+        if (validSources.length > 0) {
+          // 対象円弧の輪郭も淡くハイライト維持し、どの円弧の中心か一目で判別可能に
+          for (const arcSeg of validSources) {
+            const arcPts = arcSeg.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+            const arcGlow = new THREE.Line(
+              new THREE.BufferGeometry().setFromPoints(arcPts),
+              new THREE.LineBasicMaterial({
+                color: MEASURE_COLORS.snap.center.num,
+                transparent: true,
+                opacity: 0.55,
+                depthTest: false,
+              }),
+            );
+            arcGlow.renderOrder = 17;
+            mg.add(arcGlow);
+          }
+
+          const primary = validSources[0];
           const rLen = Math.max(
             1,
             Math.hypot(
@@ -2507,7 +2554,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
               dashSize: Math.max(0.8, rLen * 0.08),
               gapSize: Math.max(0.6, rLen * 0.06),
               transparent: true,
-              opacity: 0.45,
+              opacity: 0.62,
               depthTest: false,
             }),
           );
@@ -2619,6 +2666,7 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
     clientX: number,
     clientY: number,
     maxPx = 12.0,
+    forceIncludeOutline = false,
   ): {
     segment: PathSegment;
     nearestPos: Point3;
@@ -2639,7 +2687,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
 
     const segs = pickableRef.current;
     const stride = segs.length > 25000 ? Math.ceil(segs.length / 25000) : 1;
-    const includeOutline = showToolWidthRef.current && snapToolOutlineRef.current;
+    const includeOutline =
+      showToolWidthRef.current && (forceIncludeOutline || snapToolOutlineRef.current);
 
     const testPolyline = (
       seg: PathSegment,
@@ -2736,9 +2785,9 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       return Math.hypot(vp.mx - sx, vp.my - sy);
     };
 
-    const segHit = pickSegmentWithNearestAt(clientX, clientY, centerOnly ? 16.0 : 13.0);
+    const segHit = pickSegmentWithNearestAt(clientX, clientY, centerOnly ? 16.0 : 13.0, true);
 
-    // 円弧の線上にカーソルが乗ったら、その円弧の中心をホバー記憶（AutoCAD方式）
+    // 円弧の線（中心軌跡・工具幅の外形円弧の両方）にカーソルが乗ったら、その円弧の中心を一定期間ハイライト記憶
     if (segHit?.segment.arcCenter) {
       const arcCenterSnap = resolveArcCenterSnapPoint(segHit.segment);
       if (arcCenterSnap) {
@@ -2820,14 +2869,14 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       }
     }
 
-    // 2) ホバー記憶中の円弧中心（AutoCAD方式）：
-    //    端点・中点の超至近距離（9px以内）を狙っていない限り、記憶中心を広い範囲（28px）で最優先吸着
+    // 2) ホバー記憶中の円弧中心（外形フォーカス後 6 秒間ハイライト保持）：
+    //    端点・中点の超至近距離（9px以内）を狙っていない限り、記憶中心を広い範囲（34px）で最優先吸着
     const woken = wokenArcCenterRef.current;
     if (woken) {
       const wokenDist = projectDist(woken.pos);
       const localPinpointNonCenter =
         localBest !== null && localBest.kind !== "center" && localBestRawDist < 9.0;
-      if (wokenDist < 28.0 && !localPinpointNonCenter) {
+      if (wokenDist < 34.0 && !localPinpointNonCenter) {
         wakeArcCenter(woken);
         return {
           hoverSeg: woken.sourceSegments?.[0] ?? segHit?.segment ?? null,
@@ -2873,8 +2922,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       };
     }
 
-    // 4) 軌道上にポインタがあれば軌道上の最近点を取得
-    if (segHit) {
+    // 4) 軌道上にポインタがあれば軌道上の最近点を取得（外形線ヒット時は工具径輪郭スナップON時のみ）
+    if (segHit && (segHit.hitRole === "center" || snapToolOutlineRef.current)) {
       return {
         hoverSeg: segHit.segment,
         snap: { snap: { pos: segHit.nearestPos, kind: "onpath" }, x: vp.mx, y: vp.my },
@@ -2915,8 +2964,14 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       setSnapHover(res.snap);
       return;
     }
-    const segHit = pickSegmentWithNearestAt(e.clientX, e.clientY, 11.0);
+    const segHit = pickSegmentWithNearestAt(e.clientX, e.clientY, 11.0, true);
     if (segHit) {
+      if (segHit.segment.arcCenter) {
+        const arcCenterSnap = resolveArcCenterSnapPoint(segHit.segment);
+        if (arcCenterSnap) {
+          wakeArcCenter(arcCenterSnap);
+        }
+      }
       setHoverInfo({
         segment: segHit.segment,
         hitRole: segHit.hitRole,

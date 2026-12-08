@@ -437,14 +437,15 @@ export const TraceBar: React.FC<TraceBarProps> = ({
 
       {/* 上段：フル幅カスタム・カラータイムライン */}
       <div className="relative z-10 pt-0.5">
-        {/* ホバー時のプレビューツールチップ（フェード＋スライドアニメーション） */}
+        {/* ホバー時のプレビューツールチップ（リキッドグラス仕様・フェード＋スライドアニメーション） */}
         {displayHover && totalSteps > 0 && (
           <div
-            className={`pointer-events-none absolute bottom-full mb-2 z-30 -translate-x-1/2 bg-[#161820]/96 border border-[#38bdf8]/45 rounded-lg px-2.5 py-1.5 shadow-2xl backdrop-blur-md font-mono text-[10px] whitespace-nowrap max-w-[260px] transition-[opacity,transform] duration-150 ease-out ${
+            className={`liquid-glass-menu pointer-events-none absolute bottom-full mb-2 z-30 -translate-x-1/2 rounded-[8px] px-2.5 py-1.5 font-mono text-[10px] whitespace-nowrap max-w-[260px] transition-[opacity,transform] duration-150 ease-out ${
               hoverTrack ? "opacity-100 translate-y-0 scale-100" : "opacity-0 translate-y-1 scale-95"
             }`}
             style={{
               left: `${Math.max(10, Math.min(90, displayHover.ratio * 100))}%`,
+              borderColor: "rgba(56, 189, 248, 0.36)",
             }}
           >
             {displayHover.step === 0 ? (
@@ -734,7 +735,7 @@ export const TraceBar: React.FC<TraceBarProps> = ({
             </button>
 
             {speedMenuOpen && (
-              <div className="absolute right-0 bottom-full mb-1.5 z-40 w-36 bg-[#1b1e26]/98 border border-[#343946] rounded-lg shadow-2xl py-1 text-[11px] backdrop-blur-md">
+              <div className="liquid-glass-menu absolute right-0 bottom-full mb-1.5 z-40 w-36 rounded-[8px] py-1 text-[11px]">
                 {SPEED_OPTIONS.map((opt) => {
                   const active = opt.value === playbackSpeed;
                   return (
@@ -747,7 +748,7 @@ export const TraceBar: React.FC<TraceBarProps> = ({
                       className={`w-full px-2.5 py-1 flex items-center justify-between font-mono text-[10.5px] transition-colors ${
                         active
                           ? "bg-[#094771]/85 text-white font-semibold"
-                          : "text-[#cbd5e1] hover:bg-[#282d3a] hover:text-white"
+                          : "lg-btn-idle"
                       }`}
                     >
                       <span>{opt.label}</span>

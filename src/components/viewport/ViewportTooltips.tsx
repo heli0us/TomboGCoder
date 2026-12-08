@@ -140,14 +140,15 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
 }) => {
   return (
     <>
-      {/* 連続チェーン計測サマリーカード（操作の邪魔にならない右上固定配置） */}
+      {/* 連続チェーン計測サマリーカード（操作の邪魔にならない右上固定・リキッドグラス配置） */}
       {measureMode && measurePoints.length >= 1 && (
         <div
-          className="pointer-events-auto absolute top-[46px] right-3 z-30 w-[280px] bg-[#181a21]/95 border border-[#f97316]/85 rounded-lg px-2.5 py-2 text-[10.5px] font-mono shadow-2xl backdrop-blur-md space-y-1.5"
+          className="liquid-glass pointer-events-auto absolute top-[46px] right-3 z-30 w-[280px] rounded-[9px] px-2.5 py-2 text-[10.5px] font-mono space-y-1.5"
+          style={{ borderColor: "rgba(249, 115, 22, 0.48)" }}
           onMouseDown={(e) => e.stopPropagation()}
           onMouseUp={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between gap-1.5 border-b border-[#2f3440] pb-1">
+          <div className="lg-divider flex items-center justify-between gap-1.5 border-b pb-1">
             <span className="text-[#fb923c] font-bold flex items-center gap-1.5 text-[11px] min-w-0">
               <Ruler className="w-3.5 h-3.5 shrink-0" />
               {measurementStats ? (
@@ -167,7 +168,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
               <button
                 type="button"
                 onClick={onUndoMeasurePoint}
-                className="text-[#94a3b8] hover:text-white p-1 rounded hover:bg-[#2a2f3b] transition-colors"
+                className="lg-btn-muted p-1 rounded-[5px] transition-colors"
                 title="直前の1点を取り消す (Backspace)"
               >
                 <Undo2 className="w-3 h-3" />
@@ -175,7 +176,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
               <button
                 type="button"
                 onClick={onClearMeasurePoints}
-                className="text-[#94a3b8] hover:text-white p-1 rounded hover:bg-[#2a2f3b] transition-colors"
+                className="lg-btn-muted p-1 rounded-[5px] transition-colors"
                 title="計測チェーンをクリア（余白クリックでも解除）"
               >
                 <X className="w-3 h-3" />
@@ -186,7 +187,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
           {/* 3D線上の寸法ラベル表示モード切替（ΔXYZ / 長さ / 両方） */}
           <div className="flex items-center justify-between gap-2 text-[9.5px]">
             <span className="font-sans text-[#7c8594]">線上ラベル</span>
-            <div className="inline-flex rounded bg-[#12141a] border border-[#2a2f3b] p-0.5 font-sans">
+            <div className="lg-inset inline-flex rounded-[6px] p-0.5 font-sans">
               {(
                 [
                   ["delta", "ΔXYZ"],
@@ -198,10 +199,10 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                   key={mode}
                   type="button"
                   onClick={() => onChangeMeasureLabelMode(mode)}
-                  className={`px-1.5 py-0.5 rounded transition-colors ${
+                  className={`px-1.5 py-0.5 rounded-[4px] transition-colors ${
                     measureLabelMode === mode
                       ? "bg-[#ea580c] text-white font-semibold"
-                      : "text-[#94a3b8] hover:text-white"
+                      : "lg-btn-muted"
                   }`}
                 >
                   {label}
@@ -252,7 +253,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
 
               {/* 3点以上のとき：折れ角・始終点直線距離・各区間長さリスト */}
               {measurementStats.segments.length > 1 && (
-                <div className="border-t border-[#2a2e39] pt-1 space-y-1 text-[10px]">
+                <div className="lg-divider border-t pt-1 space-y-1 text-[10px]">
                   <div className="flex items-center justify-between text-[#94a3b8]">
                     <span>
                       始→終 直線{" "}
@@ -273,7 +274,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                     {measurementStats.segments.map((seg) => (
                       <div
                         key={seg.index}
-                        className="flex items-center justify-between gap-1.5 px-1.5 py-0.5 rounded bg-[#13151b]/80"
+                        className="lg-inset flex items-center justify-between gap-1.5 px-1.5 py-0.5 rounded-[5px]"
                       >
                         <span className="text-[#8e95a2] shrink-0">
                           P{seg.index}→{seg.index + 1}
@@ -315,7 +316,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
 
               {/* 2点のみのとき：P1 / P2 のスナップ種別・座標 */}
               {measurementStats.segments.length === 1 && (
-                <div className="text-[9.5px] text-[#94a3b8] border-t border-[#2a2d36] pt-1 space-y-0.5 leading-tight">
+                <div className="lg-divider text-[9.5px] text-[#94a3b8] border-t pt-1 space-y-0.5 leading-tight">
                   <div className="truncate">
                     P1[{formatSnapBadgeLabel(measurePoints[0])}] X
                     {measurementStats.lastSegment.a.x.toFixed(3)} Y
@@ -330,7 +331,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                   </div>
                 </div>
               )}
-              <div className="text-[9.5px] font-sans text-[#6e7789] border-t border-[#262a34] pt-1">
+              <div className="lg-divider text-[9.5px] font-sans text-[#6e7789] border-t pt-1">
                 クリックで連続追加 · Alt/Cで円弧→直接中心 · Backspace戻す · Esc解除
               </div>
             </>
@@ -341,12 +342,12 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                 {measurePoints[0].pos.y.toFixed(3)} Z{measurePoints[0].pos.z.toFixed(3)}
               </div>
               <div className="font-sans text-[9.5px] text-[#7c8594]">
-                次の点をクリック（円弧ホバーで中心⊕記憶 / Alt・Cで円弧→直接中心）
+                次の点をクリック（外形ホバーで中心⊕ハイライト / Alt・Cで円弧→直接中心）
               </div>
             </div>
           )}
           {/* CAD 標準スナップ記号のコンパクト凡例 */}
-          <div className="border-t border-[#2a2e39] pt-1 flex items-center justify-between gap-1 text-[9px] font-sans text-[#8e95a2]">
+          <div className="lg-divider border-t pt-1 flex items-center justify-between gap-1 text-[9px] font-sans text-[#8e95a2]">
             {(
               [
                 ["endpoint", "端点"],
@@ -382,9 +383,9 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
         const boxH = lastPt ? 76 : 28;
         return (
           <div
-            className="pointer-events-none absolute z-30 bg-[#1c1d21]/95 border rounded-md px-2.5 py-1 text-[10.5px] font-mono shadow-xl backdrop-blur-md space-y-0.5"
+            className="liquid-glass pointer-events-none absolute z-30 rounded-[8px] px-2.5 py-1 text-[10.5px] font-mono space-y-0.5"
             style={{
-              borderColor: snapColor.hex,
+              borderColor: `${snapColor.hex}99`,
               left: Math.min(snapHover.x + 14, Math.max(12, containerWidth - boxW - 12)),
               top: Math.max(12, Math.min(snapHover.y - boxH - 8, containerHeight - boxH - 12)),
             }}
@@ -398,7 +399,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
             </div>
             {lastPt && (
               <>
-                <div className="text-[#f1f5f9] border-t border-[#32363f] pt-0.5 flex items-center gap-2">
+                <div className="lg-divider text-[#f1f5f9] border-t pt-0.5 flex items-center gap-2">
                   <span>
                     <span style={{ color: AXIS_COLORS.x }}>ΔX</span> {dx.toFixed(3)}
                   </span>
@@ -430,14 +431,17 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
         );
       })()}
 
-      {/* マウスホバー・ナビゲーション ツールチップ（画面端クランプ付き） */}
+      {/* マウスホバー・ナビゲーション ツールチップ（画面端クランプ付き・リキッドグラス仕様） */}
       {!measureMode && hoverInfo && (() => {
         const motionHex = getMotionColorHex(hoverInfo.segment.motionType);
+        const isRapid =
+          hoverInfo.segment.motionType === "rapid" ||
+          hoverInfo.segment.motionType === "canned_rapid";
         return (
         <div
-          className="pointer-events-none absolute z-30 w-80 bg-[#1c1d21]/95 border rounded-md shadow-2xl p-2.5 text-[11px] font-mono text-[#e2e8f0] backdrop-blur-md"
+          className="liquid-glass-menu pointer-events-none absolute z-30 w-80 rounded-[9px] p-2.5 text-[11px] font-mono text-[#e2e8f0]"
           style={{
-            borderColor: `${motionHex}aa`,
+            borderColor: `${motionHex}88`,
             left: Math.min(hoverInfo.x + 16, Math.max(12, containerWidth - 332)),
             top: Math.min(
               Math.max(48, hoverInfo.y - 16),
@@ -445,7 +449,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
             ),
           }}
         >
-          <div className="flex items-center justify-between border-b border-[#32363f] pb-1 mb-1.5">
+          <div className="lg-divider flex items-center justify-between border-b pb-1 mb-1.5">
             <span className="font-bold flex items-center gap-1.5" style={{ color: motionHex }}>
               <span
                 className="w-2 h-2 rounded-full shrink-0"
@@ -462,7 +466,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
                 : ""}
             </span>
           </div>
-          <div className="text-[#9cdcfe] truncate mb-1.5 bg-[#252830] px-1.5 py-0.5 rounded text-[10.5px]">
+          <div className="lg-inset text-[#9cdcfe] truncate mb-1.5 px-1.5 py-0.5 rounded-[5px] text-[10.5px]">
             {hoverInfo.segment.rawLine.trim()}
           </div>
           <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10.5px]">
@@ -501,7 +505,14 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
             </span>
             <span className="text-[#94a3b8]">送り / 回転:</span>
             <span>
-              F{hoverInfo.segment.feedRate.toFixed(0)} / S{hoverInfo.segment.spindleSpeed.toFixed(0)}
+              {isRapid ? (
+                <span className="text-[#38bdf8]">
+                  F{hoverInfo.segment.feedRate.toFixed(0)} (早送り)
+                </span>
+              ) : (
+                <>F{hoverInfo.segment.feedRate.toFixed(0)}</>
+              )}{" "}
+              / S{hoverInfo.segment.spindleSpeed.toFixed(0)}
             </span>
             {hoverInfo.segment.arcRadius !== null && (() => {
               const arcR = hoverInfo.segment.arcRadius;
@@ -513,7 +524,7 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
               const innerR = innerD * 0.5;
               const hitRole = hoverInfo.hitRole;
               return (
-                <div className="col-span-2 mt-1 pt-1 border-t border-[#2a2e38] space-y-0.5">
+                <div className="lg-divider col-span-2 mt-1 pt-1 border-t space-y-0.5">
                   <div
                     className={`flex items-center justify-between px-1.5 py-0.5 rounded ${
                       hitRole === "center" ? "bg-white/10" : ""

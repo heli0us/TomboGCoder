@@ -9,6 +9,7 @@ use crate::models::{
 use crate::parser::{
     collect_comment_hints, extract_tool_spec_from_comment, parse_single_line, NcBlock,
 };
+use crate::syntax_check::check_source_syntax;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,6 +304,8 @@ fn collect_program_metas_from_source(
 pub fn simulate_nc(source: &str, config: &MachineConfig, file_path: Option<&str>) -> ParseResult {
     let line_count = source.lines().count();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    // 静的構文エラー・無意味コードチェック（括弧未閉じ・全角混入・値欠損・重複アドレス・G競合・終端欠落等）
+    check_source_syntax(source, config.optional_block_skip, &mut diagnostics);
     let source_program_metas =
         collect_program_metas_from_source(source, config.optional_block_skip);
 
@@ -1226,6 +1229,14 @@ fn execute_block(
 
     match state.motion_mode {
         0 => {
+            if i_val.is_some() || j_val.is_some() || k_val.is_some() {
+                diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Warning,
+                    line_number: block.line_number,
+                    code: "NOOP_UNUSED_ARC_PARAM".to_string(),
+                    message: "早送り (G00) 中に円弧中心パラメータ (I/J/K) が指定されています（無視されます／G02・G03 の書き忘れに注意）".to_string(),
+                });
+            }
             if start.distance_to(&end) > EPS {
                 push_linear_segment(
                     block,
@@ -1239,17 +1250,41 @@ fn execute_block(
                     seg_id,
                 );
                 state.pos = end;
+            } else if (x_val.is_some() || y_val.is_some() || z_val.is_some())
+                && !block.words.iter().any(|w| {
+                    matches!(w.letter, 'M' | 'T' | 'H' | 'D' | 'S')
+                        || (w.letter == 'G'
+                            && matches!(
+                                w.value.round() as i32,
+                                4 | 28 | 30 | 40 | 41 | 42 | 43 | 44 | 49 | 52 | 53 | 92
+                            ))
+                })
+            {
+                diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Info,
+                    line_number: block.line_number,
+                    code: "NOOP_ZERO_MOVE".to_string(),
+                    message: "現在位置と同一座標への移動指令です（移動量 0mm の無意味ブロック）".to_string(),
+                });
             }
         }
         1 => {
+            if i_val.is_some() || j_val.is_some() || k_val.is_some() {
+                diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Warning,
+                    line_number: block.line_number,
+                    code: "NOOP_UNUSED_ARC_PARAM".to_string(),
+                    message: "直線補間 (G01) 中に円弧中心パラメータ (I/J/K) が指定されています（無視されます／G02・G03 の書き忘れに注意）".to_string(),
+                });
+            }
             if start.distance_to(&end) > EPS {
                 if state.feed_rate <= 0.0 {
                     diagnostics.push(Diagnostic {
-                        severity: DiagnosticSeverity::Warning,
+                        severity: DiagnosticSeverity::Error,
                         line_number: block.line_number,
                         code: "MISSING_FEED".to_string(),
                         message: format!(
-                            "送り速度 F が未指定のまま切削送り (G01) が指令されています（デフォルト F{:.0} を仮適用）",
+                            "送り速度 F が未指定 (F0) のまま切削送り (G01) が指令されています（実機 PS0011 アラーム停止／シミュレーションは F{:.0} を仮適用）",
                             config.default_feed_rate
                         ),
                     });
@@ -1266,9 +1301,36 @@ fn execute_block(
                     seg_id,
                 );
                 state.pos = end;
+            } else if (x_val.is_some() || y_val.is_some() || z_val.is_some())
+                && !block.words.iter().any(|w| {
+                    matches!(w.letter, 'M' | 'T' | 'H' | 'D' | 'S')
+                        || (w.letter == 'G'
+                            && matches!(
+                                w.value.round() as i32,
+                                4 | 28 | 30 | 40 | 41 | 42 | 43 | 44 | 49 | 52 | 53 | 92
+                            ))
+                })
+            {
+                diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Info,
+                    line_number: block.line_number,
+                    code: "NOOP_ZERO_MOVE".to_string(),
+                    message: "現在位置と同一座標への移動指令です（移動量 0mm の無意味ブロック）".to_string(),
+                });
             }
         }
         2 | 3 => {
+            if state.feed_rate <= 0.0 {
+                diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Error,
+                    line_number: block.line_number,
+                    code: "MISSING_FEED".to_string(),
+                    message: format!(
+                        "送り速度 F が未指定 (F0) のまま円弧補間 (G{:02}) が指令されています（実機 PS0011 アラーム停止／シミュレーションは F{:.0} を仮適用）",
+                        state.motion_mode, config.default_feed_rate
+                    ),
+                });
+            }
             let cw = state.motion_mode == 2;
             let ijk = (
                 i_val.map(|v| v * scale),
@@ -1677,9 +1739,32 @@ fn calc_segment_duration_sec(seg: &PathSegment, config: &MachineConfig) -> f64 {
     }
 }
 
+/// G00 早送りセグメントの実効早送り速度 (mm/min) をマシン設定から算出
+fn calc_effective_rapid_feed(seg: &PathSegment, config: &MachineConfig) -> f64 {
+    let dx = (seg.end.x - seg.start.x).abs();
+    let dy = (seg.end.y - seg.start.y).abs();
+    let dz = (seg.end.z - seg.start.z).abs();
+    let vx = config.rapid_rate_x.max(100.0);
+    let vy = config.rapid_rate_y.max(100.0);
+    let vz = config.rapid_rate_z.max(100.0);
+    let max_t_min = (dx / vx).max(dy / vy).max(dz / vz);
+    if max_t_min > 1e-9 && seg.length_mm > 1e-9 {
+        seg.length_mm / max_t_min
+    } else if dz > dx && dz > dy {
+        vz
+    } else if dy > dx {
+        vy
+    } else {
+        vx
+    }
+}
+
 fn assign_timings(segments: &mut [PathSegment], config: &MachineConfig) {
     let mut cum = 0.0;
     for seg in segments.iter_mut() {
+        if matches!(seg.motion_type, MotionType::Rapid | MotionType::CannedRapid) {
+            seg.feed_rate = calc_effective_rapid_feed(seg, config);
+        }
         let dt = calc_segment_duration_sec(seg, config);
         seg.duration_sec = dt;
         cum += dt;
@@ -1707,6 +1792,9 @@ fn compute_cycle_time_summary(
     let mut per_tool: BTreeMap<u32, ToolSummary> = BTreeMap::new();
 
     for seg in segments.iter_mut() {
+        if matches!(seg.motion_type, MotionType::Rapid | MotionType::CannedRapid) {
+            seg.feed_rate = calc_effective_rapid_feed(seg, config);
+        }
         let dt = calc_segment_duration_sec(seg, config);
         seg.duration_sec = dt;
         cum += dt;

@@ -685,6 +685,22 @@ html[data-theme="light"] .liquid-glass-menu {
 html[data-theme="light"] .lg-divider {
   border-color: rgba(15, 23, 42, 0.09) !important;
 }
+.lg-inset {
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+html[data-theme="light"] .lg-inset {
+  background: rgba(15, 23, 42, 0.045) !important;
+  border-color: rgba(15, 23, 42, 0.08) !important;
+}
+html[data-glass="off"] .lg-inset {
+  background: #14171e !important;
+  border-color: #2b303c !important;
+}
+html[data-glass="off"][data-theme="light"] .lg-inset {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
 html[data-theme="light"] .lg-sep {
   background: rgba(15, 23, 42, 0.12) !important;
 }
