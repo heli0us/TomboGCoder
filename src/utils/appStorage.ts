@@ -32,6 +32,7 @@ import {
 } from "../types/preferences";
 
 export const APP_PREFERENCES_STORAGE_KEY = "tombo_gcoder_app_preferences_v1";
+const DEFAULT_ENCODING_SJIS_MIGRATED_KEY = "tombo_gcoder_default_encoding_sjis_v1";
 export const MACHINE_PROFILES_STORAGE_KEY = "tombo_gcoder_machine_profiles_v1";
 export const ACTIVE_MACHINE_ID_STORAGE_KEY = "tombo_gcoder_active_machine_id_v1";
 export const PLAYBACK_SPEED_STORAGE_KEY = "tombo_gcoder_playback_speed_v1";
@@ -290,9 +291,29 @@ export function normalizeAppPreferences(raw: Partial<AppPreferences> | null | un
 export function loadSavedAppPreferences(): AppPreferences {
   try {
     const raw = window.localStorage.getItem(APP_PREFERENCES_STORAGE_KEY);
-    if (!raw) return normalizeAppPreferences(null);
+    const migrated = window.localStorage.getItem(DEFAULT_ENCODING_SJIS_MIGRATED_KEY) === "1";
+    if (!raw) {
+      if (!migrated) {
+        window.localStorage.setItem(DEFAULT_ENCODING_SJIS_MIGRATED_KEY, "1");
+      }
+      return normalizeAppPreferences(null);
+    }
     const p = JSON.parse(raw) as Partial<AppPreferences>;
-    return normalizeAppPreferences(p);
+    const normalized = normalizeAppPreferences(p);
+    // 旧既定値（UTF-8）から新既定値（Shift-JIS）へ 1 回限り自動移行
+    if (!migrated) {
+      window.localStorage.setItem(DEFAULT_ENCODING_SJIS_MIGRATED_KEY, "1");
+      if (normalized.defaultEncoding !== "Shift-JIS") {
+        const next: AppPreferences = { ...normalized, defaultEncoding: "Shift-JIS" };
+        try {
+          window.localStorage.setItem(APP_PREFERENCES_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ストレージ書き込み失敗時はメモリ上の値のみ反映
+        }
+        return next;
+      }
+    }
+    return normalized;
   } catch {
     return normalizeAppPreferences(null);
   }

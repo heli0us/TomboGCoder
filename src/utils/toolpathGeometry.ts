@@ -642,6 +642,11 @@ export function computeSawCenterShift(
   if (seg.modalState.toolShape !== "saw") return { ox: 0, oy: 0 };
   const offset = seg.modalState.toolCenterOffset ?? 0;
   if (Math.abs(offset) < 1e-6) return { ox: 0, oy: 0 };
+  // 実 G コードの C 軸指令がある場合は指令角度から正確な法線シフト方向を算出（C0:+Y / C90:-X / 斜め角も一致）
+  if (seg.modalState.hasCAxisCmd) {
+    const rad = ((seg.modalState.cAngleDeg ?? 0) * Math.PI) / 180;
+    return { ox: -Math.sin(rad) * offset, oy: Math.cos(rad) * offset };
+  }
   if (Math.abs(dx) >= Math.abs(dy)) {
     return { ox: 0, oy: offset };
   }
@@ -1674,9 +1679,12 @@ export function rebuildToolMeshes(
     bladeSpinGroup.userData.spinAxis = "y";
     bladeSpinGroup.position.set(0, yShift, bladeRadius);
 
-    // ディスクブレード本体
+    // ディスクブレード本体（横当て警告時に色変更できるよう命名＆元色を記憶）
     const bladeGeo = new THREE.CylinderGeometry(bladeRadius, bladeRadius, dia, 36);
-    bladeSpinGroup.add(new THREE.Mesh(bladeGeo, fluteMat));
+    const bladeMesh = new THREE.Mesh(bladeGeo, fluteMat);
+    bladeMesh.name = "saw_blade_body";
+    bladeMesh.userData.normalColor = fluteMat.color.getHex();
+    bladeSpinGroup.add(bladeMesh);
 
     // 回転方向が視覚的にくっきり分かる放射スリット＆チップ装飾（6本）
     const slotMat = new THREE.MeshBasicMaterial({
@@ -1756,6 +1764,8 @@ export function rebuildToolMeshes(
       side: THREE.DoubleSide,
     });
     const footMarker = new THREE.Mesh(footGeo, footMat);
+    footMarker.name = "saw_foot_marker";
+    footMarker.userData.normalColor = HOVER_COLORS.activeSelectedBlockNum;
     footMarker.position.set(0, yShift, 0.06);
 
     group.add(

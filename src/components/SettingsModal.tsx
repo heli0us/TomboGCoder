@@ -1284,14 +1284,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
 
-                {matches("文字コード utf-8 shift-jis 監視 自動 リロード 保存") && (
+                {matches("文字コード デフォ デフォルト エンコーディング utf-8 shift-jis sjis 監視 自動 リロード 保存") && (
                   <div className="space-y-2">
                     <SettingRow
-                      title="新規作成時の既定文字コード"
-                      description="NC ファイルを新規作成する際の既定エンコーディング（工場の実機仕様に合わせて選択）"
+                      title="デフォルト文字コード"
+                      description="新規作成・英数字のみのファイル読込・拡張ツール保存時に既定で使用する文字コード（既定: Shift-JIS）"
                     >
                       <div className="inline-flex rounded-lg bg-[#14171f] border border-[#2d3342] p-0.5 text-[11px] font-mono">
-                        {(["UTF-8", "Shift-JIS"] as const).map((enc) => (
+                        {(["Shift-JIS", "UTF-8"] as const).map((enc) => (
                           <button
                             key={enc}
                             type="button"

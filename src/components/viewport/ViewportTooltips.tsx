@@ -514,6 +514,14 @@ export const ViewportTooltips: React.FC<ViewportTooltipsProps> = ({
               )}{" "}
               / S{hoverInfo.segment.spindleSpeed.toFixed(0)}
             </span>
+            {hoverInfo.segment.modalState.hasCAxisCmd && (
+              <>
+                <span className="text-[#94a3b8]">C 軸角度:</span>
+                <span className="text-[#fb923c] font-semibold">
+                  C{(hoverInfo.segment.modalState.cAngleDeg ?? 0).toFixed(1)}°
+                </span>
+              </>
+            )}
             {hoverInfo.segment.arcRadius !== null && (() => {
               const arcR = hoverInfo.segment.arcRadius;
               const arcD = arcR * 2;

@@ -4,6 +4,8 @@ export interface DroRefs {
   x: React.RefObject<HTMLSpanElement | null>;
   y: React.RefObject<HTMLSpanElement | null>;
   z: React.RefObject<HTMLSpanElement | null>;
+  cRow: React.RefObject<HTMLDivElement | null>;
+  c: React.RefObject<HTMLSpanElement | null>;
   feed: React.RefObject<HTMLSpanElement | null>;
   spindle: React.RefObject<HTMLSpanElement | null>;
   tool: React.RefObject<HTMLSpanElement | null>;
@@ -49,6 +51,16 @@ export const MachineDroPanel: React.FC<MachineDroPanelProps> = ({ visible, droRe
         <span className="text-[#60a5fa] font-bold">Z</span>
         <span ref={droRefs.z} className="text-[#f1f5f9] tabular-nums">
           0.000
+        </span>
+      </div>
+      <div
+        ref={droRefs.cRow}
+        style={{ display: "none" }}
+        className="flex items-center justify-between"
+      >
+        <span className="text-[#fb923c] font-bold">C</span>
+        <span ref={droRefs.c} className="text-[#fed7aa] tabular-nums">
+          0.0°
         </span>
       </div>
     </div>

@@ -20,6 +20,7 @@ import {
   type NcEditorHandle,
 } from "./components/NcEditor";
 import { DocumentTabBar } from "./components/DocumentTabBar";
+import { NcDiffModal } from "./components/NcDiffModal";
 import { ToolpathViewport } from "./components/ToolpathViewport";
 import { computeLineDiff } from "./utils/lineDiff";
 import { SECRET_TOMBO_NC_PROGRAM } from "./utils/tomboEasterEgg";
@@ -186,6 +187,7 @@ export function App() {
   } | null>(null);
   const [csawModalOpen, setCsawModalOpen] = useState<boolean>(false);
   const [ncMergeSplitOpen, setNcMergeSplitOpen] = useState<boolean>(false);
+  const [diffModalTabId, setDiffModalTabId] = useState<string | null>(null);
   const ncMergeSplitOpenRef = useRef<boolean>(false);
   ncMergeSplitOpenRef.current = ncMergeSplitOpen;
   const [mergeSplitDropEvent, setMergeSplitDropEvent] = useState<{
@@ -326,6 +328,17 @@ export function App() {
     setAppPreferences((prev) => ({ ...prev, ...patch }));
     if (typeof patch.defaultWatchExternal === "boolean") {
       setWatchExternal(patch.defaultWatchExternal);
+    }
+    if (patch.defaultEncoding) {
+      const nextEnc = patch.defaultEncoding;
+      // 未保存・未編集の新規タブの文字コードも新しい既定値へ即時反映
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.filePath === null && !t.isDirty
+            ? { ...t, encoding: nextEnc, savedEncoding: nextEnc }
+            : t,
+        ),
+      );
     }
   }, []);
 
@@ -2610,6 +2623,7 @@ export function App() {
           !helpModal &&
           !csawModalOpen &&
           !ncMergeSplitOpen &&
+          !diffModalTabId &&
           !unsavedPrompt &&
           !pendingDrop &&
           !multiTabClosePrompt
@@ -2631,6 +2645,7 @@ export function App() {
           !helpModal &&
           !csawModalOpen &&
           !ncMergeSplitOpen &&
+          !diffModalTabId &&
           !unsavedPrompt &&
           !pendingDrop &&
           !multiTabClosePrompt
@@ -3071,6 +3086,9 @@ export function App() {
           setSidebarTab("edit");
           setSidebarOpen(true);
         }}
+        onOpenDiffModal={() => {
+          if (activeTab) setDiffModalTabId(activeTab.id);
+        }}
         replaceBatches={replaceBatches}
         onRunReplaceBatch={handleRunReplaceBatch}
         snippets={snippets}
@@ -3306,6 +3324,7 @@ export function App() {
                   onCopyTabFileName={handleCopyTabFileName}
                   onCopyTabFilePath={handleCopyTabFilePath}
                   onRevealTabInFolder={handleRevealTabInFolder}
+                  onCompareTabDiff={(tabId) => setDiffModalTabId(tabId)}
                   onNewTab={handleNewFile}
                   onOpenFile={handleOpenFile}
                   onReorderTabs={handleReorderTabs}
@@ -3683,6 +3702,7 @@ export function App() {
         open={csawModalOpen}
         hasDocument={hasDocument}
         currentEditorSource={source}
+        defaultEncoding={appPreferences.defaultEncoding}
         onInsertAtCursor={(gcode) => {
           const normalized = gcode.replace(/\r\n/g, "\n");
           setEditorOpen(true);
@@ -3757,6 +3777,7 @@ export function App() {
             : null
         }
         subprogramDirs={activeMachineProfile.config.subprogramDirs}
+        defaultEncoding={appPreferences.defaultEncoding}
         onOpenMergedInNewTab={(mergedContent, suggestedName, mergedEncoding) => {
           const newId = `tab-${tabSeqRef.current++}`;
           const newTab: NcDocumentTab = {
@@ -3795,6 +3816,19 @@ export function App() {
         onNotify={(msg) => showToast(msg)}
         isDragOver={isDragOver}
         droppedFilesEvent={mergeSplitDropEvent}
+      />
+      <NcDiffModal
+        open={Boolean(diffModalTabId)}
+        onClose={() => setDiffModalTabId(null)}
+        targetTab={tabs.find((t) => t.id === diffModalTabId) ?? activeTab ?? null}
+        allTabs={tabs}
+        machineConfig={effectiveMachineConfig}
+        onJumpToLine={(lineNumber) => {
+          if (diffModalTabId && diffModalTabId !== activeTabId) {
+            handleSelectTab(diffModalTabId);
+          }
+          window.setTimeout(() => jumpToLine(lineNumber), 30);
+        }}
       />
       <UpdateModal
         open={updateModalOpen}

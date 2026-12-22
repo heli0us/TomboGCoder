@@ -376,7 +376,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   editorWordWrap: false,
   editorFollowTrace: true,
   editorLinkSeekBar: true,
-  defaultEncoding: "UTF-8",
+  defaultEncoding: "Shift-JIS",
   defaultWatchExternal: true,
 
   globalSimReplaceRules: [],

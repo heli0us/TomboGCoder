@@ -17,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Regex,
+  RotateCcw,
   Scissors,
   Trash2,
   Upload,
@@ -60,6 +61,8 @@ interface NcMergeSplitModalProps {
   subprogramDirs?: string[];
   /** 結合結果を本体側の新規タブで開く任意コールバック */
   onOpenMergedInNewTab?: (content: string, suggestedName: string, encoding: string) => void;
+  /** 環境設定の既定文字コード（出力設定の初期値へ反映） */
+  defaultEncoding?: "UTF-8" | "Shift-JIS";
   /** 完了・エラー通知コールバック */
   onNotify?: (message: string) => void;
   /** ウィンドウへのファイル D&D ホバー中フラグ（モーダル上に専用ドロップ案内を表示） */
@@ -114,21 +117,216 @@ const MEMORY_LIMIT_PRESETS = [
 
 const TEMPLATE_TOKENS = ["{PREFIX}", "{INDEX}", "{O}", "{O4}", "{COMMENT}", "{SUFFIX}"] as const;
 
+const SPLIT_OPTIONS_STORAGE_KEY = "tombo_gcoder_nc_split_options_v1";
+const MERGE_OPTIONS_STORAGE_KEY = "tombo_gcoder_nc_merge_options_v1";
+const SPLIT_RECENT_RULES_STORAGE_KEY = "tombo_gcoder_nc_split_recent_rules_v1";
+const MAX_RECENT_SPLIT_RULES = 5;
+
+/** 命名ルール履歴として保存する項目（出力ファイル名の決定に関わる全パラメータ） */
+type SavedSplitNamingRule = Pick<
+  SplitOptions,
+  | "namingPreset"
+  | "customTemplate"
+  | "prefix"
+  | "suffix"
+  | "addIndex"
+  | "indexDigits"
+  | "extension"
+  | "replaceSpaces"
+  | "maxCommentLen"
+  | "regexEnabled"
+  | "regexTarget"
+  | "regexMode"
+  | "regexPattern"
+  | "regexReplacement"
+  | "regexIgnoreCase"
+>;
+
+interface RecentSplitRuleEntry {
+  id: string;
+  label: string;
+  rule: SavedSplitNamingRule;
+}
+
+function extractNamingRule(opt: SplitOptions): SavedSplitNamingRule {
+  return {
+    namingPreset: opt.namingPreset,
+    customTemplate: opt.customTemplate,
+    prefix: opt.prefix,
+    suffix: opt.suffix,
+    addIndex: opt.addIndex,
+    indexDigits: opt.indexDigits,
+    extension: opt.extension,
+    replaceSpaces: opt.replaceSpaces,
+    maxCommentLen: opt.maxCommentLen,
+    regexEnabled: opt.regexEnabled,
+    regexTarget: opt.regexTarget,
+    regexMode: opt.regexMode,
+    regexPattern: opt.regexPattern,
+    regexReplacement: opt.regexReplacement,
+    regexIgnoreCase: opt.regexIgnoreCase,
+  };
+}
+
+function buildNamingRuleLabel(rule: SavedSplitNamingRule): string {
+  const presetLabel =
+    rule.namingPreset === "o_comment"
+      ? "O+コメント"
+      : rule.namingPreset === "comment_only"
+        ? "コメント優先"
+        : rule.namingPreset === "o_only"
+          ? "Oのみ"
+          : rule.customTemplate.trim() || "自由";
+  const parts: string[] = [presetLabel];
+  if (rule.prefix) parts.push(`前:${rule.prefix}`);
+  if (rule.suffix) parts.push(`後:${rule.suffix}`);
+  if (rule.regexEnabled && rule.regexPattern) {
+    parts.push(`/${rule.regexPattern}/`);
+  }
+  parts.push(rule.extension || "(拡張子なし)");
+  return parts.join(" · ");
+}
+
+function isSameNamingRule(a: SavedSplitNamingRule, b: SavedSplitNamingRule): boolean {
+  return (
+    a.namingPreset === b.namingPreset &&
+    a.customTemplate === b.customTemplate &&
+    a.prefix === b.prefix &&
+    a.suffix === b.suffix &&
+    a.addIndex === b.addIndex &&
+    a.indexDigits === b.indexDigits &&
+    a.extension === b.extension &&
+    a.replaceSpaces === b.replaceSpaces &&
+    a.maxCommentLen === b.maxCommentLen &&
+    a.regexEnabled === b.regexEnabled &&
+    a.regexTarget === b.regexTarget &&
+    a.regexMode === b.regexMode &&
+    a.regexPattern === b.regexPattern &&
+    a.regexReplacement === b.regexReplacement &&
+    a.regexIgnoreCase === b.regexIgnoreCase
+  );
+}
+
+function loadSavedMergeOptions(defaultEncoding: "Shift-JIS" | "UTF-8"): MergeOptions {
+  const base: MergeOptions = { ...DEFAULT_MERGE_OPTIONS, encoding: defaultEncoding };
+  try {
+    const raw = window.localStorage.getItem(MERGE_OPTIONS_STORAGE_KEY);
+    if (!raw) return base;
+    const p = JSON.parse(raw) as Partial<MergeOptions>;
+    return {
+      wrapPercent: typeof p.wrapPercent === "boolean" ? p.wrapPercent : base.wrapPercent,
+      blankLinesBetween:
+        typeof p.blankLinesBetween === "number" && Number.isFinite(p.blankLinesBetween)
+          ? Math.max(0, Math.min(4, Math.round(p.blankLinesBetween)))
+          : base.blankLinesBetween,
+      insertFileComment:
+        typeof p.insertFileComment === "boolean" ? p.insertFileComment : base.insertFileComment,
+      deduplicatePrograms:
+        typeof p.deduplicatePrograms === "boolean"
+          ? p.deduplicatePrograms
+          : base.deduplicatePrograms,
+      sortByProgramNumber:
+        typeof p.sortByProgramNumber === "boolean"
+          ? p.sortByProgramNumber
+          : base.sortByProgramNumber,
+      lineEnding: p.lineEnding === "LF" || p.lineEnding === "CRLF" ? p.lineEnding : base.lineEnding,
+      encoding: p.encoding === "UTF-8" || p.encoding === "Shift-JIS" ? p.encoding : base.encoding,
+      memoryLimitKb:
+        typeof p.memoryLimitKb === "number" && Number.isFinite(p.memoryLimitKb)
+          ? Math.max(0, Math.round(p.memoryLimitKb))
+          : base.memoryLimitKb,
+    };
+  } catch {
+    return base;
+  }
+}
+
+function loadSavedSplitOptions(defaultEncoding: "Shift-JIS" | "UTF-8"): SplitOptions {
+  const base: SplitOptions = { ...DEFAULT_SPLIT_OPTIONS, encoding: defaultEncoding };
+  try {
+    const raw = window.localStorage.getItem(SPLIT_OPTIONS_STORAGE_KEY);
+    if (!raw) return base;
+    const p = JSON.parse(raw) as Partial<SplitOptions>;
+    const validPreset =
+      p.namingPreset === "o_comment" ||
+      p.namingPreset === "comment_only" ||
+      p.namingPreset === "o_only" ||
+      p.namingPreset === "custom"
+        ? p.namingPreset
+        : base.namingPreset;
+    return {
+      namingPreset: validPreset,
+      customTemplate: typeof p.customTemplate === "string" ? p.customTemplate : base.customTemplate,
+      prefix: typeof p.prefix === "string" ? p.prefix : base.prefix,
+      suffix: typeof p.suffix === "string" ? p.suffix : base.suffix,
+      addIndex: typeof p.addIndex === "boolean" ? p.addIndex : base.addIndex,
+      indexDigits: p.indexDigits === 2 || p.indexDigits === 3 ? p.indexDigits : base.indexDigits,
+      extension: typeof p.extension === "string" ? p.extension : base.extension,
+      replaceSpaces: typeof p.replaceSpaces === "boolean" ? p.replaceSpaces : base.replaceSpaces,
+      maxCommentLen:
+        typeof p.maxCommentLen === "number" && Number.isFinite(p.maxCommentLen)
+          ? Math.max(8, Math.min(100, Math.round(p.maxCommentLen)))
+          : base.maxCommentLen,
+      wrapPercent: typeof p.wrapPercent === "boolean" ? p.wrapPercent : base.wrapPercent,
+      bundleCalledSubprograms:
+        typeof p.bundleCalledSubprograms === "boolean"
+          ? p.bundleCalledSubprograms
+          : base.bundleCalledSubprograms,
+      lineEnding: p.lineEnding === "LF" || p.lineEnding === "CRLF" ? p.lineEnding : base.lineEnding,
+      encoding: p.encoding === "UTF-8" || p.encoding === "Shift-JIS" ? p.encoding : base.encoding,
+      regexEnabled: typeof p.regexEnabled === "boolean" ? p.regexEnabled : base.regexEnabled,
+      regexTarget:
+        p.regexTarget === "comment" || p.regexTarget === "filename"
+          ? p.regexTarget
+          : base.regexTarget,
+      regexMode:
+        p.regexMode === "replace" || p.regexMode === "extract" ? p.regexMode : base.regexMode,
+      regexPattern: typeof p.regexPattern === "string" ? p.regexPattern : base.regexPattern,
+      regexReplacement:
+        typeof p.regexReplacement === "string" ? p.regexReplacement : base.regexReplacement,
+      regexIgnoreCase:
+        typeof p.regexIgnoreCase === "boolean" ? p.regexIgnoreCase : base.regexIgnoreCase,
+    };
+  } catch {
+    return base;
+  }
+}
+
+function loadRecentSplitRules(): RecentSplitRuleEntry[] {
+  try {
+    const raw = window.localStorage.getItem(SPLIT_RECENT_RULES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (x): x is RecentSplitRuleEntry =>
+          Boolean(x && typeof x.id === "string" && typeof x.label === "string" && x.rule),
+      )
+      .slice(0, MAX_RECENT_SPLIT_RULES);
+  } catch {
+    return [];
+  }
+}
+
 export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
   open,
   onClose,
   currentDoc,
   subprogramDirs = [],
   onOpenMergedInNewTab,
+  defaultEncoding = "Shift-JIS",
   onNotify,
   isDragOver = false,
   droppedFilesEvent = null,
 }) => {
   const [mode, setMode] = useState<"merge" | "split">("merge");
 
-  // --- 結合タブ状態（本体とは完全に独立） ---
+  // --- 結合タブ状態（本体とは完全に独立・直近設定を自動記憶） ---
   const [mergeItems, setMergeItems] = useState<NcSourceEntry[]>([]);
-  const [mergeOptions, setMergeOptions] = useState<MergeOptions>(DEFAULT_MERGE_OPTIONS);
+  const [mergeOptions, setMergeOptions] = useState<MergeOptions>(() =>
+    loadSavedMergeOptions(defaultEncoding),
+  );
   const [showMergePreview, setShowMergePreview] = useState(false);
   const [externalSubs, setExternalSubs] = useState<Set<string>>(new Set());
   const [scanningExtSubs, setScanningExtSubs] = useState(false);
@@ -143,13 +341,56 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
     overIdx: number;
   } | null>(null);
 
-  // --- 分割タブ状態（本体とは完全に独立） ---
+  // --- 分割タブ状態（本体とは完全に独立・直近の命名ルールと設定を自動記憶） ---
   const [splitSource, setSplitSource] = useState<{
     fileName: string;
     filePath: string | null;
     content: string;
   } | null>(null);
-  const [splitOptions, setSplitOptions] = useState<SplitOptions>(DEFAULT_SPLIT_OPTIONS);
+  const [splitOptions, setSplitOptions] = useState<SplitOptions>(() =>
+    loadSavedSplitOptions(defaultEncoding),
+  );
+  const [recentSplitRules, setRecentSplitRules] = useState<RecentSplitRuleEntry[]>(() =>
+    loadRecentSplitRules(),
+  );
+
+  // 分割・結合オプションの変更をリアルタイムにローカル保存（次回起動時も直近ルールを復元）
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SPLIT_OPTIONS_STORAGE_KEY, JSON.stringify(splitOptions));
+    } catch {
+      // ignore
+    }
+  }, [splitOptions]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(MERGE_OPTIONS_STORAGE_KEY, JSON.stringify(mergeOptions));
+    } catch {
+      // ignore
+    }
+  }, [mergeOptions]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SPLIT_RECENT_RULES_STORAGE_KEY, JSON.stringify(recentSplitRules));
+    } catch {
+      // ignore
+    }
+  }, [recentSplitRules]);
+
+  // 環境設定でデフォルト文字コードが実際に変更されたときだけ出力文字コードも連動更新
+  const prevDefaultEncodingRef = useRef(defaultEncoding);
+  useEffect(() => {
+    if (prevDefaultEncodingRef.current === defaultEncoding) return;
+    prevDefaultEncodingRef.current = defaultEncoding;
+    setMergeOptions((prev) =>
+      prev.encoding === defaultEncoding ? prev : { ...prev, encoding: defaultEncoding },
+    );
+    setSplitOptions((prev) =>
+      prev.encoding === defaultEncoding ? prev : { ...prev, encoding: defaultEncoding },
+    );
+  }, [defaultEncoding]);
   const [selectedSplitIds, setSelectedSplitIds] = useState<Set<string>>(new Set());
   const [expandedSplitId, setExpandedSplitId] = useState<string | null>(null);
   const [splitBusy, setSplitBusy] = useState(false);
@@ -443,6 +684,19 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
         })),
         splitOptions.encoding,
       );
+      // 今回使用した命名ルールを直近履歴へ自動記憶（重複は先頭へ昇格）
+      const usedRule = extractNamingRule(splitOptions);
+      setRecentSplitRules((prev) => {
+        const filtered = prev.filter((item) => !isSameNamingRule(item.rule, usedRule));
+        return [
+          {
+            id: `split-rule-${Date.now()}`,
+            label: buildNamingRuleLabel(usedRule),
+            rule: usedRule,
+          },
+          ...filtered,
+        ].slice(0, MAX_RECENT_SPLIT_RULES);
+      });
       const msg = `${written.length} 個の NC ファイルを分割書き出ししました: ${dir}`;
       setSplitNotice({ kind: "ok", text: msg });
       onNotify?.(msg);
@@ -1171,9 +1425,73 @@ export const NcMergeSplitModal: React.FC<NcMergeSplitModalProps> = ({
 
               {/* ファイル名命名ルール設定 */}
               <div className="rounded-xl bg-[#191d27] border border-[#2a3040] p-3 space-y-2.5">
-                <div className="text-[10.5px] font-semibold text-[#7dd3fc] uppercase tracking-wider">
-                  ファイル名 命名ルール
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[10.5px] font-semibold text-[#7dd3fc] uppercase tracking-wider flex items-center gap-1.5">
+                    <span>ファイル名 命名ルール</span>
+                    <span className="font-normal normal-case tracking-normal text-[9.5px] text-[#64748b]">
+                      (自動記憶)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSplitOptions((o) => ({
+                        ...DEFAULT_SPLIT_OPTIONS,
+                        encoding: o.encoding,
+                        lineEnding: o.lineEnding,
+                        wrapPercent: o.wrapPercent,
+                        bundleCalledSubprograms: o.bundleCalledSubprograms,
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] text-[#8e95a2] hover:text-white hover:bg-[#252b3b] transition-colors"
+                    title="ファイル名命名ルールを初期値へ戻す"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                    初期値
+                  </button>
                 </div>
+
+                {recentSplitRules.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[9.5px] text-[#8b95a7]">直近使ったルール（クリックで復元）</div>
+                    <div className="flex flex-wrap gap-1">
+                      {recentSplitRules.map((entry) => {
+                        const isActive = isSameNamingRule(extractNamingRule(splitOptions), entry.rule);
+                        return (
+                          <div
+                            key={entry.id}
+                            className={`inline-flex items-center rounded border text-[9.5px] font-mono max-w-full transition-colors ${
+                              isActive
+                                ? "bg-[#0c4a6e]/65 border-[#38bdf8]/70 text-[#e0f2fe]"
+                                : "bg-[#13161f] border-[#2c3345] text-[#94a3b8] hover:border-[#475569] hover:text-white"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSplitOptions((o) => ({ ...o, ...entry.rule }))
+                              }
+                              className="px-1.5 py-0.5 truncate max-w-[230px] text-left"
+                              title={`適用: ${entry.label}`}
+                            >
+                              {entry.label}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRecentSplitRules((prev) => prev.filter((x) => x.id !== entry.id))
+                              }
+                              className="px-1 py-0.5 text-[#64748b] hover:text-[#f87171]"
+                              title="履歴から削除"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                   {(

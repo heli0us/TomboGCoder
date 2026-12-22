@@ -54,6 +54,7 @@ interface CsawGeneratorModalProps {
   open: boolean;
   hasDocument: boolean;
   currentEditorSource: string;
+  defaultEncoding?: "UTF-8" | "Shift-JIS";
   onInsertAtCursor: (gcode: string) => void;
   onReplaceOrOpenDocument: (gcode: string, suggestedFileName: string) => void;
   onClose: () => void;
@@ -63,6 +64,7 @@ export const CsawGeneratorModal: React.FC<CsawGeneratorModalProps> = ({
   open,
   hasDocument,
   currentEditorSource,
+  defaultEncoding = "Shift-JIS",
   onInsertAtCursor,
   onReplaceOrOpenDocument,
   onClose,
@@ -305,9 +307,9 @@ export const CsawGeneratorModal: React.FC<CsawGeneratorModalProps> = ({
     if (!codeToSave) return;
     const fileName = buildCsawDncFileName(codeToSave, params);
     try {
-      const savedPath = await saveNcFile(codeToSave, null, true, "UTF-8", fileName);
+      const savedPath = await saveNcFile(codeToSave, null, true, defaultEncoding, fileName);
       if (savedPath) {
-        setStatusNotice(`保存しました: ${fileName}`);
+        setStatusNotice(`保存しました: ${fileName} (${defaultEncoding})`);
       }
     } catch {
       const blob = new Blob([codeToSave], { type: "text/plain;charset=utf-8" });

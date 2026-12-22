@@ -94,18 +94,24 @@ const CommandNoticeLine: React.FC<{
   if (isProminent) {
     const isError = item.variant === "error";
     const isWarn = item.variant === "warning";
-    const boxCls = isError
-      ? "bg-[#2a1215]/92 border-[#ef4444]/65 text-[#fee2e2]"
+    const accentBorder = isError
+      ? "rgba(239, 68, 68, 0.58)"
       : isWarn
-        ? "bg-[#2b1f0e]/92 border-[#f59e0b]/60 text-[#fef3c7]"
-        : "bg-[#111c2c]/92 border-[#38bdf8]/55 text-[#e0f2fe]";
+        ? "rgba(245, 158, 11, 0.55)"
+        : "rgba(56, 189, 248, 0.45)";
+    const textCls = isError
+      ? "text-[#fee2e2]"
+      : isWarn
+        ? "text-[#fef3c7]"
+        : "text-[#e0f2fe]";
 
     return (
       <div
         role="status"
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
-        className={`pointer-events-auto flex items-center gap-2 max-w-[min(520px,calc(100vw-6rem))] px-2.5 py-1.5 rounded-md border shadow-lg backdrop-blur-md select-none text-[11px] leading-snug ${boxCls} ${
+        style={{ borderColor: accentBorder }}
+        className={`liquid-glass-menu pointer-events-auto flex items-center gap-2 max-w-[min(520px,calc(100vw-6rem))] px-2.5 py-1.5 rounded-[8px] select-none text-[11px] leading-snug ${textCls} ${
           exiting ? "cmd-notice-exit" : "cmd-notice-enter"
         }`}
       >
@@ -146,7 +152,7 @@ const CommandNoticeLine: React.FC<{
     );
   }
 
-  // 通常通知（info / success）：AutoCAD コマンドプロンプト風の極控えめ1行テキスト
+  // 通常通知（info / success）：シャープ・リキッドグラス仕様の控えめ1行コマンド通知
   const promptColor = item.variant === "success" ? "text-[#4ade80]" : "text-[#38bdf8]";
   return (
     <div
@@ -155,7 +161,7 @@ const CommandNoticeLine: React.FC<{
       onMouseLeave={() => setPaused(false)}
       onClick={triggerClose}
       title="クリックで非表示"
-      className={`pointer-events-auto group flex items-center gap-1.5 max-w-[min(520px,calc(100vw-6rem))] px-2 py-0.5 rounded bg-[#0d1016]/68 border border-white/[0.06] backdrop-blur-sm select-none cursor-pointer font-mono text-[10.5px] text-[#cbd5e1]/90 hover:text-white hover:bg-[#141923]/88 transition-colors ${
+      className={`liquid-glass pointer-events-auto group flex items-center gap-1.5 max-w-[min(520px,calc(100vw-6rem))] px-2.5 py-1 rounded-[7px] select-none cursor-pointer font-mono text-[10.5px] text-[#cbd5e1] hover:text-white transition-colors ${
         exiting ? "cmd-notice-exit" : "cmd-notice-enter"
       }`}
     >

@@ -243,6 +243,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
   const droXRef = useRef<HTMLSpanElement | null>(null);
   const droYRef = useRef<HTMLSpanElement | null>(null);
   const droZRef = useRef<HTMLSpanElement | null>(null);
+  const droCRowRef = useRef<HTMLDivElement | null>(null);
+  const droCRef = useRef<HTMLSpanElement | null>(null);
   const droFeedRef = useRef<HTMLSpanElement | null>(null);
   const droSpindleRef = useRef<HTMLSpanElement | null>(null);
   const droToolRef = useRef<HTMLSpanElement | null>(null);
@@ -252,6 +254,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       x: droXRef,
       y: droYRef,
       z: droZRef,
+      cRow: droCRowRef,
+      c: droCRef,
       feed: droFeedRef,
       spindle: droSpindleRef,
       tool: droToolRef,
@@ -605,6 +609,14 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
       if (droXRef.current) droXRef.current.textContent = lastSeg.end.x.toFixed(3);
       if (droYRef.current) droYRef.current.textContent = lastSeg.end.y.toFixed(3);
       if (droZRef.current) droZRef.current.textContent = lastSeg.end.z.toFixed(3);
+      if (droCRowRef.current) {
+        const showC = Boolean(lastSeg.modalState.hasCAxisCmd || lastSeg.modalState.toolShape === "saw");
+        droCRowRef.current.style.display = showC ? "" : "none";
+        if (showC && droCRef.current) {
+          droCRef.current.textContent = `${(lastSeg.modalState.cAngleDeg ?? 0).toFixed(1)}°`;
+          droCRef.current.style.color = "";
+        }
+      }
       if (droFeedRef.current) {
         droFeedRef.current.textContent = `F${lastSeg.feedRate.toFixed(0)}`;
         droFeedRef.current.style.color = lastIsRapid ? "#38bdf8" : "";
@@ -784,8 +796,8 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
             }
           }
         } else if (shape === "saw") {
-          // C-SAW (丸ノコ)：切削方向（水平/垂直/斜め/円弧接線）へ忠実に C 軸旋回
-          // 往復カットで非対称オフセット(C0:+Y / C90:-X)が一貫するよう [-PI/4, 3*PI/4) へ正規化
+          // C-SAW (丸ノコ)：Gコードに C 軸指令（C0./C90./G28C0. 等）がある場合は実角度を忠実に再現
+          // C 軸指令が存在しないプログラムでは従来の切削方向自動追従へフォールバック
           const normalizeSawYaw = (dx: number, dy: number): number => {
             let a = Math.atan2(dy, dx);
             while (a < -Math.PI * 0.25) a += Math.PI;
@@ -796,37 +808,75 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
             m === "linear" || m === "arc_cw" || m === "arc_ccw";
 
           let resolvedYaw: number | null = null;
-          if (isCutMotion(seg.motionType)) {
-            if (partial.length >= 2) {
-              const pA = partial[partial.length - 2];
-              const pB = partial[partial.length - 1];
-              const dx = pB.x - pA.x;
-              const dy = pB.y - pA.y;
-              if (Math.hypot(dx, dy) > 1e-3) {
-                resolvedYaw = normalizeSawYaw(dx, dy);
-              }
-            }
-            if (resolvedYaw === null) {
+          let isAngleMismatch = false;
+
+          if (seg.modalState.hasCAxisCmd) {
+            const cmdDeg = seg.modalState.cAngleDeg ?? 0;
+            resolvedYaw = (cmdDeg * Math.PI) / 180;
+            // 実角度指令と XY 切削方向のズレ（横当て・こじり）をリアルタイム検知して警告色に
+            if (seg.motionType === "linear") {
               const dx = seg.end.x - seg.start.x;
               const dy = seg.end.y - seg.start.y;
-              if (Math.hypot(dx, dy) > 0.05) {
-                resolvedYaw = normalizeSawYaw(dx, dy);
+              if (Math.hypot(dx, dy) > 1.0) {
+                const moveDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                const rem = (((moveDeg - cmdDeg) % 180) + 180) % 180;
+                const errDeg = Math.min(rem, 180 - rem);
+                if (errDeg > 5.0) {
+                  isAngleMismatch = true;
+                }
+              }
+            } else if (seg.motionType === "arc_cw" || seg.motionType === "arc_ccw") {
+              isAngleMismatch = true;
+            }
+          } else {
+            if (isCutMotion(seg.motionType)) {
+              if (partial.length >= 2) {
+                const pA = partial[partial.length - 2];
+                const pB = partial[partial.length - 1];
+                const dx = pB.x - pA.x;
+                const dy = pB.y - pA.y;
+                if (Math.hypot(dx, dy) > 1e-3) {
+                  resolvedYaw = normalizeSawYaw(dx, dy);
+                }
+              }
+              if (resolvedYaw === null) {
+                const dx = seg.end.x - seg.start.x;
+                const dy = seg.end.y - seg.start.y;
+                if (Math.hypot(dx, dy) > 0.05) {
+                  resolvedYaw = normalizeSawYaw(dx, dy);
+                }
+              }
+            }
+            // プランジ（Z切込）や早送りアプローチ中は次の同工具水平切削方向を先読みして向きを揃える
+            if (resolvedYaw === null) {
+              for (let look = clampedIdx + 1; look < Math.min(segs.length, clampedIdx + 10); look++) {
+                const nextSeg = segs[look];
+                if (nextSeg.toolNumber !== seg.toolNumber) break;
+                if (!isCutMotion(nextSeg.motionType)) continue;
+                const dx = nextSeg.end.x - nextSeg.start.x;
+                const dy = nextSeg.end.y - nextSeg.start.y;
+                if (Math.hypot(dx, dy) > 0.05) {
+                  resolvedYaw = normalizeSawYaw(dx, dy);
+                  break;
+                }
               }
             }
           }
-          // プランジ（Z切込）や早送りアプローチ中は次の同工具水平切削方向を先読みして向きを揃える
-          if (resolvedYaw === null) {
-            for (let look = clampedIdx + 1; look < Math.min(segs.length, clampedIdx + 10); look++) {
-              const nextSeg = segs[look];
-              if (nextSeg.toolNumber !== seg.toolNumber) break;
-              if (!isCutMotion(nextSeg.motionType)) continue;
-              const dx = nextSeg.end.x - nextSeg.start.x;
-              const dy = nextSeg.end.y - nextSeg.start.y;
-              if (Math.hypot(dx, dy) > 0.05) {
-                resolvedYaw = normalizeSawYaw(dx, dy);
-                break;
-              }
-            }
+
+          // 横当て・こじり検知時はブレード＆底面スリットマーカーを警告赤色へ点灯
+          const bladeMesh = toolGroup.getObjectByName("saw_blade_body") as THREE.Mesh | undefined;
+          if (bladeMesh) {
+            const mat = bladeMesh.material as THREE.MeshStandardMaterial;
+            const normalHex = (bladeMesh.userData.normalColor as number | undefined) ?? 0x38bdf8;
+            mat.color.setHex(isAngleMismatch ? 0xef4444 : normalHex);
+          }
+          const footMarker = toolGroup.getObjectByName("saw_foot_marker") as THREE.Mesh | undefined;
+          if (footMarker) {
+            const mat = footMarker.material as THREE.MeshBasicMaterial;
+            const normalHex =
+              (footMarker.userData.normalColor as number | undefined) ??
+              HOVER_COLORS.activeSelectedBlockNum;
+            mat.color.setHex(isAngleMismatch ? 0xef4444 : normalHex);
           }
 
           const sy = sawYawRef.current;
@@ -843,10 +893,29 @@ export const ToolpathViewport: React.FC<ToolpathViewportProps> = ({
             sy.initialized = true;
           }
           toolGroup.rotation.z = sy.current;
+
+          if (droCRowRef.current && droCRef.current) {
+            droCRowRef.current.style.display = "";
+            const dispDeg = seg.modalState.hasCAxisCmd
+              ? (seg.modalState.cAngleDeg ?? 0)
+              : (sy.target * 180) / Math.PI;
+            droCRef.current.textContent = isAngleMismatch
+              ? `${dispDeg.toFixed(1)}° ⚠`
+              : `${dispDeg.toFixed(1)}°`;
+            droCRef.current.style.color = isAngleMismatch ? "#f87171" : "";
+          }
         } else {
           sawYawRef.current.active = false;
           sawYawRef.current.initialized = false;
           toolGroup.rotation.z = 0;
+          if (droCRowRef.current) {
+            const showC = Boolean(seg.modalState.hasCAxisCmd);
+            droCRowRef.current.style.display = showC ? "" : "none";
+            if (showC && droCRef.current) {
+              droCRef.current.textContent = `${(seg.modalState.cAngleDeg ?? 0).toFixed(1)}°`;
+              droCRef.current.style.color = "";
+            }
+          }
         }
         toolGroup.position.set(pos.x, pos.y, pos.z);
       }

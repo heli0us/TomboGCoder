@@ -478,6 +478,95 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
       };
     };
 
+    /**
+     * テキスト全体の丸ごと置換 (0..doc.length) によるカーソル末尾飛び・Undo時ジャンプを防ぐため、
+     * 変更箇所のみの最小 ChangeSpec 群を生成しつつ元のカーソル行・列とスクロール位置を維持して反映する。
+     */
+    const dispatchPreservingCursor = (
+      view: EditorView,
+      nextText: string,
+      userEvent?: string,
+    ) => {
+      const oldText = view.state.doc.toString();
+      if (oldText === nextText) return;
+
+      const prevSel = view.state.selection.main;
+      const prevAnchorLine = view.state.doc.lineAt(prevSel.anchor);
+      const prevHeadLine = view.state.doc.lineAt(prevSel.head);
+      const anchorLineNum = prevAnchorLine.number;
+      const anchorCol = prevSel.anchor - prevAnchorLine.from;
+      const headLineNum = prevHeadLine.number;
+      const headCol = prevSel.head - prevHeadLine.from;
+      const prevScrollTop = view.scrollDOM.scrollTop;
+      const prevScrollLeft = view.scrollDOM.scrollLeft;
+
+      // 変更箇所のみを抽出（同サイズ行数なら行単位の局所変更、行数変化時は共通前後を削った最小範囲）
+      const oldLines = oldText.split("\n");
+      const newLines = nextText.split("\n");
+      const changes: Array<{ from: number; to: number; insert: string }> = [];
+
+      if (oldLines.length === newLines.length) {
+        let pos = 0;
+        for (let i = 0; i < oldLines.length; i++) {
+          const oLine = oldLines[i];
+          const nLine = newLines[i];
+          if (oLine !== nLine) {
+            changes.push({ from: pos, to: pos + oLine.length, insert: nLine });
+          }
+          pos += oLine.length + 1;
+        }
+      } else {
+        let prefix = 0;
+        const minLen = Math.min(oldText.length, nextText.length);
+        while (prefix < minLen && oldText.charCodeAt(prefix) === nextText.charCodeAt(prefix)) {
+          prefix++;
+        }
+        let suffix = 0;
+        while (
+          suffix < minLen - prefix &&
+          oldText.charCodeAt(oldText.length - 1 - suffix) ===
+            nextText.charCodeAt(nextText.length - 1 - suffix)
+        ) {
+          suffix++;
+        }
+        changes.push({
+          from: prefix,
+          to: oldText.length - suffix,
+          insert: nextText.slice(prefix, nextText.length - suffix),
+        });
+      }
+
+      if (changes.length === 0) return;
+
+      // 変更後テキストで元の行・列に相当する安全なオフセットを算出
+      const resolveOffset = (lineNum1: number, col: number): number => {
+        const idx = Math.max(0, Math.min(newLines.length - 1, lineNum1 - 1));
+        let off = 0;
+        for (let i = 0; i < idx; i++) {
+          off += newLines[i].length + 1;
+        }
+        return off + Math.max(0, Math.min(newLines[idx].length, col));
+      };
+
+      const nextAnchor = resolveOffset(anchorLineNum, anchorCol);
+      const nextHead = resolveOffset(headLineNum, headCol);
+
+      view.dispatch({
+        changes,
+        selection: { anchor: nextAnchor, head: nextHead },
+        ...(userEvent ? { userEvent } : {}),
+      });
+
+      view.scrollDOM.scrollTop = prevScrollTop;
+      view.scrollDOM.scrollLeft = prevScrollLeft;
+      window.requestAnimationFrame(() => {
+        if (viewRef.current === view) {
+          view.scrollDOM.scrollTop = prevScrollTop;
+          view.scrollDOM.scrollLeft = prevScrollLeft;
+        }
+      });
+    };
+
     const performScrollToTop = (view: EditorView, resetHistory = false) => {
       const effects: StateEffect<unknown>[] = [
         EditorView.scrollIntoView(0, { y: "start" }),
@@ -575,11 +664,8 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
         replaceEntireDocument: (nextText: string) => {
           const view = viewRef.current;
           if (!view) return false;
-          const curLen = view.state.doc.length;
-          view.dispatch({
-            changes: { from: 0, to: curLen, insert: nextText },
-          });
-          view.focus();
+          dispatchPreservingCursor(view, nextText, "input.replace.batch");
+          view.contentDOM.focus({ preventScroll: true });
           return true;
         },
         scrollToTop: () => {
@@ -745,16 +831,14 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 外部からのソース更新を同期
+  // 外部からのソース更新を同期（カーソル位置がコード末尾へ飛ばないよう最小差分＋位置維持で反映）
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
     if (current !== value) {
       suppressEmitRef.current = true;
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
-      });
+      dispatchPreservingCursor(view, value);
       suppressEmitRef.current = false;
     }
   }, [value]);

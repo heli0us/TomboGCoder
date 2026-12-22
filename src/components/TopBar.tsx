@@ -78,6 +78,7 @@ interface TopBarProps {
   onEditSelectAll: () => void;
   onInsertExternalFile: () => void;
   onOpenEditToolsPanel: (subTab?: "replace" | "snippet") => void;
+  onOpenDiffModal?: () => void;
   replaceBatches: ReplaceBatch[];
   onRunReplaceBatch: (batch: ReplaceBatch, selectionOnly: boolean) => void;
   snippets: NcSnippet[];
@@ -156,6 +157,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onEditSelectAll,
   onInsertExternalFile,
   onOpenEditToolsPanel,
+  onOpenDiffModal,
   replaceBatches,
   onRunReplaceBatch,
   snippets,
@@ -531,6 +533,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                       label="正規表現置換ルール & 定型文パネル..."
                       onClick={onOpenEditToolsPanel}
                     />
+                    {onOpenDiffModal && (
+                      <MenuItem
+                        label="変更前後を比較 (Diff & パス重ね合わせ)..."
+                        disabled={!hasDocument}
+                        onClick={onOpenDiffModal}
+                      />
+                    )}
                     {(csawExtensionEnabled || (ncMergeSplitExtensionEnabled && onOpenNcMergeSplit)) && (
                       <>
                         <MenuDivider />
@@ -787,7 +796,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               onClick={onToggleEncoding}
               className="px-1.5 py-0 rounded bg-[#2d2d30] hover:bg-[#3c3c3c] text-[10px] text-[#9cdcfe] shrink-0 transition-colors"
-              title="クリックして保存時の文字コードを切替 (UTF-8 ⇔ Shift-JIS)"
+              title="クリックして保存時の文字コードを切替 (Shift-JIS ⇔ UTF-8)"
             >
               {encoding}
             </button>

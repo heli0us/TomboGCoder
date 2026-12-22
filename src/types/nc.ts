@@ -54,6 +54,10 @@ export interface ModalSnapshot {
   toolName: string;
   /** 丸ノコ (C-SAW) 等の刃センターシフト量 (mm) */
   toolCenterOffset?: number;
+  /** C 軸角度 (deg: 0°=+X方向 / 90°=+Y方向) */
+  cAngleDeg?: number;
+  /** プログラム内で C 軸角度指令（C0./C90./G28C0. 等）が 1 回以上現れたか */
+  hasCAxisCmd?: boolean;
 }
 
 export interface PathSegment {

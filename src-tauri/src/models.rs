@@ -105,6 +105,12 @@ pub struct ModalSnapshot {
     /// 丸ノコ (C-SAW) 等の刃センターシフト量 (mm: 0=中央、正値でC0:+Y / C90:-X側へシフト)
     #[serde(default)]
     pub tool_center_offset: f64,
+    /// C 軸角度 (deg: 0°=+X方向 / 90°=+Y方向)
+    #[serde(default)]
+    pub c_angle_deg: f64,
+    /// プログラム内で C 軸角度指令（C0./C90./G28C0. 等）が 1 回以上現れたか
+    #[serde(default)]
+    pub has_c_axis_cmd: bool,
 }
 
 /// T番号ごとの工具仕様（工具マガジン設定）

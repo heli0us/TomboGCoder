@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { FileReadResult, MachineConfig, ParseResult, SimReplaceRule } from "../types/nc";
+import { loadSavedAppPreferences } from "../utils/appStorage";
 
 /** Tauri デスクトップ実行環境かどうかを判定 */
 export function isTauriRuntime(): boolean {
@@ -169,7 +170,7 @@ export async function openMultipleNcFilesDialog(
 export async function writeTextFilesBatch(
   dirPath: string,
   files: Array<{ fileName: string; content: string }>,
-  encoding: "UTF-8" | "Shift-JIS" = "UTF-8",
+  encoding: "UTF-8" | "Shift-JIS" = "Shift-JIS",
 ): Promise<string[]> {
   return invoke<string[]>("write_text_files_batch", {
     dirPath,
@@ -184,9 +185,13 @@ export async function scanSubprogramNumbers(dirs: string[]): Promise<string[]> {
   return invoke<string[]>("scan_subprogram_numbers", { dirs });
 }
 
-/** パス指定でNCファイルを読み込む（Shift-JIS / UTF-8自動判別） */
-export async function readNcFileByPath(path: string): Promise<FileReadResult> {
-  return invoke<FileReadResult>("read_text_file", { path });
+/** パス指定でNCファイルを読み込む（Shift-JIS / UTF-8自動判別・ASCIIのみ時は既定文字コードを使用） */
+export async function readNcFileByPath(
+  path: string,
+  defaultEncoding?: "UTF-8" | "Shift-JIS",
+): Promise<FileReadResult> {
+  const fallbackEnc = defaultEncoding ?? loadSavedAppPreferences().defaultEncoding;
+  return invoke<FileReadResult>("read_text_file", { path, defaultEncoding: fallbackEnc });
 }
 
 /** ネイティブ保存ダイアログまたは上書き保存（元の文字コードを維持） */
@@ -194,7 +199,7 @@ export async function saveNcFile(
   content: string,
   currentPath: string | null,
   saveAs = false,
-  encoding = "UTF-8",
+  encoding: string = loadSavedAppPreferences().defaultEncoding,
   suggestedFileName?: string,
 ): Promise<string | null> {
   let targetPath = saveAs ? null : currentPath;

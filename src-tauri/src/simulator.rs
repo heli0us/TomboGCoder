@@ -90,6 +90,9 @@ struct SimState {
     canned_z: f64,
     canned_q: f64,
     canned_p_sec: f64,
+    /// C 軸現在角度 (deg) と C 軸指令の有無
+    c_angle_deg: f64,
+    has_c_axis_cmd: bool,
 }
 
 impl SimState {
@@ -133,6 +136,8 @@ impl SimState {
             canned_z: 0.0,
             canned_q: 0.0,
             canned_p_sec: 0.0,
+            c_angle_deg: 0.0,
+            has_c_axis_cmd: false,
         }
     }
 
@@ -209,6 +214,8 @@ impl SimState {
             tool_shape,
             tool_name: t_spec.map(|s| s.name.clone()).unwrap_or_default(),
             tool_center_offset,
+            c_angle_deg: self.c_angle_deg,
+            has_c_axis_cmd: self.has_c_axis_cmd,
         }
     }
 }
@@ -674,6 +681,7 @@ fn execute_block(
     let mut x_val: Option<f64> = None;
     let mut y_val: Option<f64> = None;
     let mut z_val: Option<f64> = None;
+    let mut c_val: Option<f64> = None;
     let mut i_val: Option<f64> = None;
     let mut j_val: Option<f64> = None;
     let mut k_val: Option<f64> = None;
@@ -689,6 +697,7 @@ fn execute_block(
             'X' => x_val = Some(w.value),
             'Y' => y_val = Some(w.value),
             'Z' => z_val = Some(w.value),
+            'C' => c_val = Some(w.value),
             'I' => i_val = Some(w.value),
             'J' => j_val = Some(w.value),
             'K' => k_val = Some(w.value),
@@ -985,6 +994,25 @@ fn execute_block(
                     center_offset: manual_tool.map(|m| m.center_offset).unwrap_or(0.0),
                 });
                 break;
+            } else if guess_tool_shape(c) == "saw" {
+                // ルール未登録の `(C-SAW)` / `(丸ノコ)` コメントでも自動で丸ノコ形状として認識
+                let manual_tool = config.tools.get(&state.tool_number);
+                let eff_tool = effective_tools.get(&state.tool_number);
+                let fallback_dia = manual_tool
+                    .map(|m| m.diameter)
+                    .filter(|&d| d > 0.0)
+                    .or_else(|| eff_tool.map(|t| t.diameter).filter(|&d| d > 0.0))
+                    .unwrap_or(3.2);
+                matched_spec = Some(ToolSpec {
+                    diameter: fallback_dia,
+                    shape: "saw".to_string(),
+                    name: c.clone(),
+                    center_offset: manual_tool
+                        .map(|m| m.center_offset)
+                        .or_else(|| eff_tool.map(|t| t.center_offset))
+                        .unwrap_or(0.0),
+                });
+                break;
             }
         }
         if matched_spec.is_some() {
@@ -1068,6 +1096,10 @@ fn execute_block(
                     state.pos.z - (z * scale + state.work_offset.z + state.local_offset.z);
             }
         }
+        if let Some(c) = c_val {
+            state.c_angle_deg = c;
+            state.has_c_axis_cmd = true;
+        }
         return;
     }
 
@@ -1116,7 +1148,14 @@ fn execute_block(
 
     // 5. G28 / G30 機械原点復帰
     if is_g28 || is_g30 {
+        let prev_c = state.c_angle_deg;
+        let c_homed = c_val.is_some();
+        if c_homed {
+            state.c_angle_deg = 0.0;
+            state.has_c_axis_cmd = true;
+        }
         let mid = compute_target(state, x_val, y_val, z_val, scale, false);
+        let mut emitted = false;
         if state.pos.distance_to(&mid) > EPS {
             push_linear_segment(
                 block,
@@ -1130,6 +1169,7 @@ fn execute_block(
                 seg_id,
             );
             state.pos = mid;
+            emitted = true;
         }
         let mut home = state.pos;
         if x_val.is_some() {
@@ -1155,6 +1195,43 @@ fn execute_block(
                 seg_id,
             );
             state.pos = home;
+            emitted = true;
+        }
+        // G28C0. などの C 軸単独原点復帰でも旋回ステップを記録して 3D 上で回転を確認可能にする
+        if c_homed && !emitted {
+            let delta_c = (state.c_angle_deg - prev_c).abs();
+            segments.push(PathSegment {
+                id: *seg_id,
+                line_number: block.line_number,
+                raw_line: block.raw_line.clone(),
+                motion_type: MotionType::Rapid,
+                is_compensated: false,
+                comp_mode: state.comp_mode,
+                plane: state.plane,
+                start: state.pos,
+                end: state.pos,
+                arc_center: None,
+                arc_radius: None,
+                arc_cw: None,
+                points: vec![state.pos, state.pos],
+                tool_number: state.tool_number,
+                d_number: state.d_number,
+                h_number: state.h_number,
+                program_number: state.program_number.clone(),
+                caller_program_number: state.caller_program_number.clone(),
+                feed_rate: state.feed_rate,
+                spindle_speed: state.spindle_speed,
+                length_mm: 0.0,
+                duration_sec: if delta_c > 1e-3 {
+                    (delta_c / 180.0).clamp(0.2, 0.75)
+                } else {
+                    0.0
+                },
+                cumulative_time_sec: 0.0,
+                has_m00: false,
+                modal_state: state.snapshot(effective_tools, effective_diameters),
+            });
+            *seg_id += 1;
         }
         return;
     }
@@ -1210,14 +1287,66 @@ fn execute_block(
         return;
     }
 
-    // 7. 通常の移動ブロック (G00 / G01 / G02 / G03)
-    let has_axis = x_val.is_some()
+    // C 軸角度更新（G90 絶対 / G91 増分）
+    let prev_c_angle = state.c_angle_deg;
+    if let Some(c) = c_val {
+        state.c_angle_deg = if state.absolute {
+            c
+        } else {
+            state.c_angle_deg + c
+        };
+        state.has_c_axis_cmd = true;
+    }
+
+    // 7. 通常の移動ブロック (G00 / G01 / G02 / G03) または C 軸単独旋回
+    let has_xyz_ijk = x_val.is_some()
         || y_val.is_some()
         || z_val.is_some()
         || i_val.is_some()
         || j_val.is_some()
         || k_val.is_some();
-    if !has_axis {
+    if !has_xyz_ijk {
+        // C 軸単独の旋回ブロック（例: `G00C90.` / `C0.`）をステップ記録
+        if c_val.is_some() {
+            let delta_c = (state.c_angle_deg - prev_c_angle).abs();
+            let motion_type = if state.motion_mode == 1 {
+                MotionType::Linear
+            } else {
+                MotionType::Rapid
+            };
+            segments.push(PathSegment {
+                id: *seg_id,
+                line_number: block.line_number,
+                raw_line: block.raw_line.clone(),
+                motion_type,
+                is_compensated: false,
+                comp_mode: state.comp_mode,
+                plane: state.plane,
+                start: state.pos,
+                end: state.pos,
+                arc_center: None,
+                arc_radius: None,
+                arc_cw: None,
+                points: vec![state.pos, state.pos],
+                tool_number: state.tool_number,
+                d_number: state.d_number,
+                h_number: state.h_number,
+                program_number: state.program_number.clone(),
+                caller_program_number: state.caller_program_number.clone(),
+                feed_rate: state.feed_rate,
+                spindle_speed: state.spindle_speed,
+                length_mm: 0.0,
+                duration_sec: if delta_c > 1e-3 {
+                    (delta_c / 180.0).clamp(0.2, 0.75)
+                } else {
+                    0.0
+                },
+                cumulative_time_sec: 0.0,
+                has_m00: false,
+                modal_state: state.snapshot(effective_tools, effective_diameters),
+            });
+            *seg_id += 1;
+        }
         return;
     }
 
@@ -1250,7 +1379,8 @@ fn execute_block(
                     seg_id,
                 );
                 state.pos = end;
-            } else if (x_val.is_some() || y_val.is_some() || z_val.is_some())
+            } else if c_val.is_none()
+                && (x_val.is_some() || y_val.is_some() || z_val.is_some())
                 && !block.words.iter().any(|w| {
                     matches!(w.letter, 'M' | 'T' | 'H' | 'D' | 'S')
                         || (w.letter == 'G'
@@ -1289,6 +1419,31 @@ fn execute_block(
                         ),
                     });
                 }
+                // C-SAW (丸ノコ) 使用時：C 軸指令角度と実際の XY 切削方向がズレていないか（横当て・こじり）チェック
+                if state.has_c_axis_cmd {
+                    let snap = state.snapshot(effective_tools, effective_diameters);
+                    if snap.tool_shape == "saw" {
+                        let dx = end.x - start.x;
+                        let dy = end.y - start.y;
+                        if dx.hypot(dy) > 1.0 {
+                            let move_deg = dy.atan2(dx).to_degrees();
+                            let rem = (move_deg - state.c_angle_deg).rem_euclid(180.0);
+                            let err_deg = rem.min(180.0 - rem);
+                            if err_deg > 5.0 {
+                                let norm_move = move_deg.rem_euclid(180.0);
+                                diagnostics.push(Diagnostic {
+                                    severity: DiagnosticSeverity::Warning,
+                                    line_number: block.line_number,
+                                    code: "CSAW_ANGLE_MISMATCH".to_string(),
+                                    message: format!(
+                                        "C-SAW の C 軸角度 (C{:.1}°) と切削方向 ({:.1}°) が約 {:.1}° ズレています（横当て・刃破損の恐れ）",
+                                        state.c_angle_deg, norm_move, err_deg
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                }
                 push_linear_segment(
                     block,
                     state,
@@ -1301,7 +1456,8 @@ fn execute_block(
                     seg_id,
                 );
                 state.pos = end;
-            } else if (x_val.is_some() || y_val.is_some() || z_val.is_some())
+            } else if c_val.is_none()
+                && (x_val.is_some() || y_val.is_some() || z_val.is_some())
                 && !block.words.iter().any(|w| {
                     matches!(w.letter, 'M' | 'T' | 'H' | 'D' | 'S')
                         || (w.letter == 'G'
@@ -1330,6 +1486,20 @@ fn execute_block(
                         state.motion_mode, config.default_feed_rate
                     ),
                 });
+            }
+            if state.has_c_axis_cmd {
+                let snap = state.snapshot(effective_tools, effective_diameters);
+                if snap.tool_shape == "saw" {
+                    diagnostics.push(Diagnostic {
+                        severity: DiagnosticSeverity::Warning,
+                        line_number: block.line_number,
+                        code: "CSAW_ARC_CUT".to_string(),
+                        message: format!(
+                            "丸ノコ (C-SAW / C{:.1}°) で円弧補間 (G{:02}) が指令されています（C 軸同期なしではこじり・破損の恐れ）",
+                            state.c_angle_deg, state.motion_mode
+                        ),
+                    });
+                }
             }
             let cw = state.motion_mode == 2;
             let ijk = (
@@ -1718,7 +1888,7 @@ fn calc_segment_duration_sec(seg: &PathSegment, config: &MachineConfig) -> f64 {
             // 3軸同時独立早送り（最長軸時間で決まる）
             let raw_sec = (dx / vx).max(dy / vy).max(dz / vz) * 60.0;
             if raw_sec <= 0.0 {
-                0.0
+                seg.duration_sec.max(0.0)
             } else {
                 (raw_sec * config.accel_overhead_factor.max(1.0)).max(config.min_block_time_sec)
             }
@@ -1731,7 +1901,7 @@ fn calc_segment_duration_sec(seg: &PathSegment, config: &MachineConfig) -> f64 {
             };
             let raw_sec = (seg.length_mm / f) * 60.0;
             if raw_sec <= 0.0 {
-                0.0
+                seg.duration_sec.max(0.0)
             } else {
                 (raw_sec * config.accel_overhead_factor.max(1.0)).max(config.min_block_time_sec)
             }

@@ -3,6 +3,7 @@ import {
   Copy,
   CopyPlus,
   FileCode2,
+  FileDiff,
   FolderOpen,
   FolderSearch,
   Plus,
@@ -39,6 +40,7 @@ interface DocumentTabBarProps {
   onCopyTabFileName: (tabId: string) => void;
   onCopyTabFilePath: (tabId: string) => void;
   onRevealTabInFolder: (tabId: string) => void;
+  onCompareTabDiff?: (tabId: string) => void;
   onNewTab: () => void;
   onOpenFile: () => void;
   onReorderTabs?: (fromIndex: number, toIndex: number) => void;
@@ -96,7 +98,7 @@ const ContextMenuItem: React.FC<MenuItemProps> = ({
   </button>
 );
 
-const MenuSeparator: React.FC = () => <div className="my-1 border-t border-[#323640]" />;
+const MenuSeparator: React.FC = () => <div className="lg-divider my-1 border-t" />;
 
 export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
   tabs,
@@ -116,6 +118,7 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
   onCopyTabFileName,
   onCopyTabFilePath,
   onRevealTabInFolder,
+  onCompareTabDiff,
   onNewTab,
   onOpenFile,
   onReorderTabs,
@@ -424,18 +427,18 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
         </button>
       </div>
 
-      {/* タブ右クリック コンテキストメニュー */}
+      {/* タブ右クリック コンテキストメニュー（リキッドグラス仕様） */}
       {contextMenu && menuPosition && (
         <div
           ref={menuRef}
           onContextMenu={(e) => e.preventDefault()}
           style={{ left: menuPosition.left, top: menuPosition.top }}
-          className="fixed z-[100] w-[244px] bg-[#1f2229]/98 border border-[#383d4a] rounded-lg shadow-2xl p-1 backdrop-blur-md select-none"
+          className="liquid-glass-menu fixed z-[100] w-[248px] rounded-[9px] p-1 select-none"
         >
           {contextMenu.kind === "tab" && targetTab ? (
             <>
               {/* 対象ファイル見出し */}
-              <div className="px-2 py-1 mb-0.5 border-b border-[#2d313b] flex items-center justify-between gap-2">
+              <div className="lg-divider px-2 py-1 mb-0.5 border-b flex items-center justify-between gap-2">
                 <span className="font-mono text-[10.5px] text-[#9cdcfe] truncate">
                   {targetTab.fileName}
                 </span>
@@ -462,6 +465,14 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
                 label="タブを複製（編集コピー）"
                 onClick={() => runAndClose(() => onDuplicateTab(targetTab.id))}
               />
+              {onCompareTabDiff && (
+                <ContextMenuItem
+                  icon={<FileDiff className="w-3.5 h-3.5" />}
+                  label="変更前後を比較 (Diff)..."
+                  accent={targetTab.isDirty}
+                  onClick={() => runAndClose(() => onCompareTabDiff(targetTab.id))}
+                />
+              )}
               <ContextMenuItem
                 icon={<RefreshCw className="w-3.5 h-3.5" />}
                 label="ディスクから再読込"

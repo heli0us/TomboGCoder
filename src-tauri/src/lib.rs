@@ -221,25 +221,55 @@ fn parse_nc_program(request: NcParseRequest) -> Result<ParseResult, String> {
     ))
 }
 
-/// ローカルNCファイルをUTF-8 / Shift-JIS自動判別して読み込む
-#[tauri::command]
-fn read_text_file(path: String) -> Result<FileReadResult, String> {
-    let bytes = fs::read(&path).map_err(|e| format!("ファイル読込エラー: {}", e))?;
+/// バイト列から NC テキストと文字コードを自動判別する。
+/// - UTF-8 BOM 付き → UTF-8
+/// - 純粋 ASCII のみ（日本語等の非 ASCII バイト無し）→ `default_encoding`（既定 Shift-JIS）
+/// - 非 ASCII を含み有効な UTF-8 → UTF-8
+/// - それ以外で有効な Shift-JIS → Shift-JIS
+fn decode_nc_bytes(bytes: &[u8], default_encoding: Option<&str>) -> (String, String) {
+    let default_enc = match default_encoding {
+        Some("UTF-8") => "UTF-8",
+        _ => "Shift-JIS",
+    };
 
-    let (content, encoding) = if let Ok(s) = std::str::from_utf8(&bytes) {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        if let Ok(s) = std::str::from_utf8(bytes) {
+            return (
+                s.trim_start_matches('\u{feff}').to_string(),
+                "UTF-8".to_string(),
+            );
+        }
+    }
+
+    if bytes.iter().all(|&b| b < 0x80) {
+        let content = String::from_utf8_lossy(bytes).into_owned();
+        return (content, default_enc.to_string());
+    }
+
+    if let Ok(s) = std::str::from_utf8(bytes) {
         (
             s.trim_start_matches('\u{feff}').to_string(),
             "UTF-8".to_string(),
         )
     } else {
-        let (decoded, _, had_errors) = SHIFT_JIS.decode(&bytes);
+        let (decoded, _, had_errors) = SHIFT_JIS.decode(bytes);
         if !had_errors {
             (decoded.into_owned(), "Shift-JIS".to_string())
         } else {
-            let (fallback, _, _) = UTF_8.decode(&bytes);
+            let (fallback, _, _) = UTF_8.decode(bytes);
             (fallback.into_owned(), "UTF-8 (lossy)".to_string())
         }
-    };
+    }
+}
+
+/// ローカルNCファイルをUTF-8 / Shift-JIS自動判別して読み込む
+#[tauri::command]
+fn read_text_file(
+    path: String,
+    default_encoding: Option<String>,
+) -> Result<FileReadResult, String> {
+    let bytes = fs::read(&path).map_err(|e| format!("ファイル読込エラー: {}", e))?;
+    let (content, encoding) = decode_nc_bytes(&bytes, default_encoding.as_deref());
 
     let file_name = Path::new(&path)
         .file_name()
@@ -1453,5 +1483,95 @@ M30
             "O2002 の工具径が 6.0 であること: got {}",
             seg_o2.modal_state.tool_diameter
         );
+    }
+
+    #[test]
+    fn test_decode_nc_bytes_respects_default_encoding_for_ascii() {
+        // 純粋な ASCII NC コードは既定文字コード設定（デフォルト Shift-JIS / 指定時 UTF-8）に従うこと
+        let ascii = b"%\nO1001\nG90 G00 X0. Y0.\nM30\n%";
+        let (text_default, enc_default) = decode_nc_bytes(ascii, None);
+        assert_eq!(enc_default, "Shift-JIS");
+        assert!(text_default.contains("O1001"));
+
+        let (_, enc_sjis) = decode_nc_bytes(ascii, Some("Shift-JIS"));
+        assert_eq!(enc_sjis, "Shift-JIS");
+
+        let (_, enc_utf8) = decode_nc_bytes(ascii, Some("UTF-8"));
+        assert_eq!(enc_utf8, "UTF-8");
+
+        // UTF-8 BOM 付きは ASCII のみでも UTF-8 と判定し BOM を除去すること
+        let utf8_bom = b"\xEF\xBB\xBFO1001\nM30\n";
+        let (text_bom, enc_bom) = decode_nc_bytes(utf8_bom, Some("Shift-JIS"));
+        assert_eq!(enc_bom, "UTF-8");
+        assert!(text_bom.starts_with("O1001"));
+
+        // 日本語コメントを含む UTF-8 / Shift-JIS はそれぞれ自動判別されること
+        let utf8_jp = "O1001 (荒加工)\nM30\n".as_bytes();
+        let (text_u, enc_u) = decode_nc_bytes(utf8_jp, Some("Shift-JIS"));
+        assert_eq!(enc_u, "UTF-8");
+        assert!(text_u.contains("荒加工"));
+
+        let (sjis_jp, _, _) = SHIFT_JIS.encode("O1001 (仕上げ加工)\nM30\n");
+        let (text_s, enc_s) = decode_nc_bytes(&sjis_jp, Some("UTF-8"));
+        assert_eq!(enc_s, "Shift-JIS");
+        assert!(text_s.contains("仕上げ加工"));
+    }
+
+    #[test]
+    fn test_csaw_c_axis_tracking_and_mismatch_warning() {
+        let nc = r#"%
+O8001 (C-SAW TEST)
+G90 G54 G00 X0. Y0. Z50.
+T02 (C-SAW)
+M03 S3000
+C0.
+G01 Z-5. F500.
+G01 X200. F1200.
+G00 Z50.
+G00C90.
+G01 Z-5. F500.
+G01 Y200. F1200.
+G01 X300. F1200.
+G00 Z50.
+G28C0.
+M30
+%"#;
+        let cfg = MachineConfig::default();
+        let res = simulator::simulate_nc(nc, &cfg, None);
+
+        // C0. で X200. 切削したセグメントは c_angle_deg == 0.0
+        let x_cut_ok = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("X200."))
+            .expect("X200. セグメントが存在すること");
+        assert!(x_cut_ok.modal_state.has_c_axis_cmd);
+        assert!((x_cut_ok.modal_state.c_angle_deg - 0.0).abs() < 1e-6);
+
+        // G00C90. 単独旋回セグメントが生成され、90° になっていること
+        let c90_seg = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("G00C90."))
+            .expect("G00C90. 旋回セグメントが存在すること");
+        assert!((c90_seg.modal_state.c_angle_deg - 90.0).abs() < 1e-6);
+        assert!(c90_seg.duration_sec > 0.0);
+
+        // G28C0. で 0° へ復帰していること
+        let g28_c0 = res
+            .compensated_segments
+            .iter()
+            .find(|s| s.raw_line.contains("G28C0."))
+            .expect("G28C0. 復帰セグメントが存在すること");
+        assert!((g28_c0.modal_state.c_angle_deg - 0.0).abs() < 1e-6);
+
+        // C90. の状態で X300. へ移動した行だけ CSAW_ANGLE_MISMATCH 警告が出ること
+        let mismatch: Vec<_> = res
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "CSAW_ANGLE_MISMATCH")
+            .collect();
+        assert_eq!(mismatch.len(), 1, "横当て警告は X300. の 1 件のみ: {:?}", mismatch);
+        assert!(mismatch[0].message.contains("C90.0°"));
     }
 }
