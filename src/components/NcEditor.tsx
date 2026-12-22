@@ -480,15 +480,17 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
 
     /**
      * テキスト全体の丸ごと置換 (0..doc.length) によるカーソル末尾飛び・Undo時ジャンプを防ぐため、
-     * 変更箇所のみの最小 ChangeSpec 群を生成しつつ元のカーソル行・列とスクロール位置を維持して反映する。
+     * 改行コードを CodeMirror 内部形式 (LF) へ正規化したうえで最小 ChangeSpec 群を生成し、
+     * 元のカーソル行・列とスクロール位置を維持して反映する。
      */
     const dispatchPreservingCursor = (
       view: EditorView,
       nextText: string,
       userEvent?: string,
     ) => {
+      const normalizedNext = nextText.replace(/\r\n?/g, "\n");
       const oldText = view.state.doc.toString();
-      if (oldText === nextText) return;
+      if (oldText === normalizedNext) return;
 
       const prevSel = view.state.selection.main;
       const prevAnchorLine = view.state.doc.lineAt(prevSel.anchor);
@@ -502,7 +504,7 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
 
       // 変更箇所のみを抽出（同サイズ行数なら行単位の局所変更、行数変化時は共通前後を削った最小範囲）
       const oldLines = oldText.split("\n");
-      const newLines = nextText.split("\n");
+      const newLines = normalizedNext.split("\n");
       const changes: Array<{ from: number; to: number; insert: string }> = [];
 
       if (oldLines.length === newLines.length) {
@@ -517,22 +519,22 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
         }
       } else {
         let prefix = 0;
-        const minLen = Math.min(oldText.length, nextText.length);
-        while (prefix < minLen && oldText.charCodeAt(prefix) === nextText.charCodeAt(prefix)) {
+        const minLen = Math.min(oldText.length, normalizedNext.length);
+        while (prefix < minLen && oldText.charCodeAt(prefix) === normalizedNext.charCodeAt(prefix)) {
           prefix++;
         }
         let suffix = 0;
         while (
           suffix < minLen - prefix &&
           oldText.charCodeAt(oldText.length - 1 - suffix) ===
-            nextText.charCodeAt(nextText.length - 1 - suffix)
+            normalizedNext.charCodeAt(normalizedNext.length - 1 - suffix)
         ) {
           suffix++;
         }
         changes.push({
           from: prefix,
           to: oldText.length - suffix,
-          insert: nextText.slice(prefix, nextText.length - suffix),
+          insert: normalizedNext.slice(prefix, normalizedNext.length - suffix),
         });
       }
 
@@ -831,14 +833,15 @@ export const NcEditor = forwardRef<NcEditorHandle, NcEditorProps>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 外部からのソース更新を同期（カーソル位置がコード末尾へ飛ばないよう最小差分＋位置維持で反映）
+  // 外部からのソース更新を同期（CRLF を LF 正規化した上で、カーソル位置が末尾へ飛ばないよう最小差分で反映）
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
-    if (current !== value) {
+    const normalizedValue = value.replace(/\r\n?/g, "\n");
+    if (current !== normalizedValue) {
       suppressEmitRef.current = true;
-      dispatchPreservingCursor(view, value);
+      dispatchPreservingCursor(view, normalizedValue);
       suppressEmitRef.current = false;
     }
   }, [value]);
